@@ -1,0 +1,1126 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SeatPTIT – Tìm & Đặt chỗ tự học Thư viện PTIT</title>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            ptit: {
+              DEFAULT: '#C8102E',
+              dark: '#A00C24',
+              light: '#FFF1F3',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Tùy chỉnh thanh cuộn và hiệu ứng mượt mà */
+    * {
+      -webkit-tap-highlight-color: transparent;
+    }
+    @keyframes pulseRing {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(200, 16, 46, 0.45); }
+      50% { box-shadow: 0 0 0 6px rgba(200, 16, 46, 0); }
+    }
+    .my-seat-highlight {
+      animation: pulseRing 2s infinite;
+    }
+    .seat-transition {
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 font-sans min-h-screen flex flex-col selection:bg-ptit selection:text-white">
+
+  <!-- ==================== 1. HEADER ==================== -->
+  <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 shadow-sm">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Logo & Tên hệ thống -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-ptit text-white flex items-center justify-center font-extrabold text-lg shadow-sm shrink-0">
+          S
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              Seat<span class="text-ptit">PTIT</span>
+            </h1>
+            <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-50 text-ptit dark:bg-red-950/60 dark:text-red-300 border border-red-200/70 dark:border-red-800/60">
+              Prototype v2.0
+            </span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Thư viện PTIT – Cơ sở đào tạo phía Bắc</p>
+        </div>
+      </div>
+
+      <!-- Cụm điều khiển: Mã SV, UX Test, Theme Toggle -->
+      <div class="flex items-center gap-2 sm:gap-3 ml-auto">
+        <!-- Ô nhập nhanh Mã sinh viên -->
+        <div class="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 focus-within:border-ptit">
+          <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1.5 hidden md:inline">MSV:</span>
+          <input
+            id="studentIdInput"
+            type="text"
+            value="B25DCCC171"
+            maxlength="12"
+            aria-label="Mã sinh viên"
+            class="bg-transparent text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 w-24 sm:w-28 focus:outline-none uppercase"
+            placeholder="Nhập MSV..."
+          />
+        </div>
+
+        <!-- Nút mở bảng UX Test -->
+        <button
+          id="openUxTestBtn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white shadow-sm transition cursor-pointer"
+        >
+          <svg class="w-4 h-4 text-amber-400 dark:text-ptit" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span>UX Test</span>
+          <span id="uxCountBadge" class="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] bg-ptit text-white font-bold">0</span>
+        </button>
+
+        <!-- Nút chuyển đổi Light / Dark mode -->
+        <button
+          id="themeToggleBtn"
+          type="button"
+          aria-label="Chuyển đổi giao diện Sáng/Tối"
+          class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition cursor-pointer"
+        >
+          <!-- Sun icon (hiện ở Dark mode) -->
+          <svg id="sunIcon" class="w-5 h-5 hidden text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+          </svg>
+          <!-- Moon icon (hiện ở Light mode) -->
+          <svg id="moonIcon" class="w-5 h-5 text-slate-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== 2. LIVE STATUS BAR ==================== -->
+  <section class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <!-- Thống kê số lượng ghế -->
+      <div class="grid grid-cols-4 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-4">
+        <div class="bg-slate-100 dark:bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
+          <div class="text-[11px] text-slate-500 dark:text-slate-400">Tổng chỗ</div>
+          <div class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">32</div>
+        </div>
+        <div class="bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800/60">
+          <div class="text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Còn trống
+          </div>
+          <div id="statAvailable" class="text-sm sm:text-base font-extrabold text-emerald-700 dark:text-emerald-400">0</div>
+        </div>
+        <div class="bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800/60">
+          <div class="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-amber-500"></span> Chờ QR
+          </div>
+          <div id="statReserved" class="text-sm sm:text-base font-extrabold text-amber-700 dark:text-amber-400">0</div>
+        </div>
+        <div class="bg-rose-50 dark:bg-rose-950/40 px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800/60">
+          <div class="text-[11px] text-rose-700 dark:text-rose-300 flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-rose-600"></span> Đang ngồi
+          </div>
+          <div id="statOccupied" class="text-sm sm:text-base font-extrabold text-rose-700 dark:text-rose-400">0</div>
+        </div>
+      </div>
+
+      <!-- Chỉ báo khung giờ đông/vắng -->
+      <div class="flex items-center gap-2 bg-amber-50/70 dark:bg-slate-800/90 px-3.5 py-2 rounded-xl border border-amber-200/80 dark:border-slate-700 text-xs">
+        <span class="inline-flex h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0"></span>
+        <p class="text-slate-700 dark:text-slate-200 leading-snug">
+          <span class="font-bold">Khung giờ hiện tại:</span> Mức độ đông trung bình
+          <span class="text-slate-500 dark:text-slate-400 block sm:inline sm:ml-1">(Vắng nhất: 7h30–9h00 &amp; 13h30–15h00)</span>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. MAIN CONTENT ==================== -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+    <!-- CỘT TRÁI (8 CỘT): BỘ LỌC & SƠ ĐỒ THƯ VIỆN -->
+    <div class="lg:col-span-8 space-y-4">
+
+      <!-- ID02: Bộ lọc nhanh 1 chạm -->
+      <div class="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-ptit">Bộ lọc nhanh</span>
+            <span id="filterMatchCount" class="text-xs text-slate-500 dark:text-slate-400">(Hiển thị 32/32 vị trí)</span>
+          </div>
+
+          <!-- Công tắc Chỉ hiện ghế trống -->
+          <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+            <input id="onlyAvailableToggle" type="checkbox" class="sr-only peer" />
+            <div class="w-9 h-5 bg-slate-200 dark:bg-slate-700 rounded-full peer peer-checked:bg-emerald-600 relative transition after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+            <span class="text-xs font-semibold text-slate-700 dark:text-slate-200">Chỉ hiện ghế trống</span>
+          </label>
+        </div>
+
+        <!-- Các nút lọc nhu cầu -->
+        <div id="filterButtons" class="flex flex-wrap gap-2">
+          <button data-filter="all" type="button" class="filter-btn active px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-ptit text-white shadow-sm transition cursor-pointer">
+            Tất cả (32)
+          </button>
+          <button data-filter="quiet" type="button" class="filter-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            🤫 Khu yên tĩnh
+          </button>
+          <button data-filter="outlet" type="button" class="filter-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            Có ổ cắm điện ⚡
+          </button>
+          <button data-filter="group" type="button" class="filter-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            👥 Bàn nhóm (2–4 người)
+          </button>
+        </div>
+      </div>
+
+      <!-- ID01: Sơ đồ chỗ trống thư viện theo thời gian thực -->
+      <div class="bg-white dark:bg-slate-900 p-3.5 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-5">
+        <!-- Tiêu đề sơ đồ & Bảng chú thích màu sắc -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">Sơ đồ mặt bằng khu tự học</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Chạm vào ghế màu xanh lá để xem chi tiết và đặt giữ chỗ</p>
+          </div>
+
+          <!-- Bảng chú thích (Legend) -->
+          <div class="flex flex-wrap items-center gap-3 text-xs font-medium bg-slate-50 dark:bg-slate-800/70 px-3 py-2 rounded-xl border border-slate-200/70 dark:border-slate-700">
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-3.5 h-3.5 rounded-md bg-emerald-500 inline-block"></span> Còn trống
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-3.5 h-3.5 rounded-md bg-amber-400 inline-block"></span> Chờ QR (15p)
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="w-3.5 h-3.5 rounded-md bg-rose-600 inline-block"></span> Đã có người
+            </span>
+            <span class="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold">
+              ⚡ Có ổ điện
+            </span>
+          </div>
+        </div>
+
+        <!-- KHU A: Tự học yên tĩnh (12 chỗ) -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                Khu A
+              </span>
+              <h3 class="text-sm font-bold text-slate-800 dark:text-slate-100">Tự học cá nhân yên tĩnh (12 chỗ)</h3>
+            </div>
+            <span class="text-[11px] text-slate-500 dark:text-slate-400">Bàn đơn • Hạn chế trao đổi</span>
+          </div>
+          <div id="zoneAGrid" class="grid grid-cols-3 sm:grid-cols-6 gap-2.5"></div>
+        </div>
+
+        <!-- KHU B: Bàn cá nhân có ổ cắm điện (12 chỗ) -->
+        <div class="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                Khu B
+              </span>
+              <h3 class="text-sm font-bold text-slate-800 dark:text-slate-100">Bàn cá nhân có ổ cắm điện ⚡ (12 chỗ)</h3>
+            </div>
+            <span class="text-[11px] text-slate-500 dark:text-slate-400">100% có ổ cắm laptop</span>
+          </div>
+          <div id="zoneBGrid" class="grid grid-cols-3 sm:grid-cols-6 gap-2.5"></div>
+        </div>
+
+        <!-- KHU C: Bàn học nhóm 2–4 người (2 cụm x 4 chỗ = 8 chỗ) -->
+        <div class="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                Khu C
+              </span>
+              <h3 class="text-sm font-bold text-slate-800 dark:text-slate-100">Bàn học nhóm 2–4 người (8 chỗ)</h3>
+            </div>
+            <span class="text-[11px] text-slate-500 dark:text-slate-400">2 cụm bàn thảo luận</span>
+          </div>
+          <div id="zoneCContainer" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CỘT PHẢI (4 CỘT): CHI TIẾT GHẾ & PHIẾU GIỮ CHỖ / PHIÊN HỌC -->
+    <div class="lg:col-span-4 space-y-4">
+
+      <!-- Thẻ quản lý phiên của tôi (ID03 & ID04) -->
+      <div id="mySessionCard" class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <!-- Nội dung động render bởi JS -->
+      </div>
+
+      <!-- Khung chi tiết ghế đang chọn -->
+      <div id="seatDetailCard" class="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <!-- Nội dung động render bởi JS -->
+      </div>
+
+      <!-- Ghi chú cơ chế chống xí chỗ ảo -->
+      <div class="bg-slate-100/80 dark:bg-slate-900/70 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 space-y-1.5">
+        <div class="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+          <span>🛡️</span> Quy tắc chống "xí chỗ ảo" tại Thư viện
+        </div>
+        <p>• Sinh viên đặt giữ chỗ từ xa có tối đa <strong>15 phút</strong> để di chuyển tới bàn và quét mã QR check-in.</p>
+        <p>• Quá 15 phút chưa xác nhận, hệ thống tự động hủy giữ chỗ và trả ghế về trạng thái <strong>Còn trống</strong>.</p>
+        <p>• Khi học xong, bấm <strong>Trả chỗ ngay</strong> để nhường vị trí cho bạn khác.</p>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== 4. MODAL UX TEST ==================== -->
+  <div id="uxTestModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4">
+    <div class="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <!-- Header Modal -->
+      <div class="px-5 py-4 bg-slate-900 text-white dark:bg-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base sm:text-lg font-bold">Kiểm thử trải nghiệm người dùng (UX Test)</h3>
+          <p class="text-xs text-slate-300">Đo thời gian thao tác &amp; thu thập phản hồi thực tế cho SeatPTIT</p>
+        </div>
+        <button id="closeUxTestBtn" type="button" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Body Modal -->
+      <div class="p-5 overflow-y-auto space-y-5 text-sm">
+        <!-- Kịch bản nhiệm vụ chuẩn -->
+        <div class="bg-red-50/80 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 p-3.5 rounded-xl space-y-1">
+          <div class="text-xs font-bold uppercase text-ptit">Nhiệm vụ kiểm thử chuẩn</div>
+          <p class="text-slate-800 dark:text-slate-200 font-medium">
+            "Tìm <strong>1 chỗ yên tĩnh có ổ cắm điện</strong>, đặt giữ chỗ và thực hiện quét QR check-in."
+          </p>
+        </div>
+
+        <!-- Bộ bấm giờ thao tác -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/70 p-4 rounded-xl border border-slate-200 dark:border-slate-700">
+          <div>
+            <div class="text-xs text-slate-500 dark:text-slate-400">Thời gian hoàn thành nhiệm vụ</div>
+            <div id="uxTimerDisplay" class="text-2xl font-extrabold font-mono text-slate-900 dark:text-white">00.0 giây</div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="uxStartTimerBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer">
+              ▶ Bắt đầu bấm giờ
+            </button>
+            <button id="uxStopTimerBtn" type="button" disabled class="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white transition cursor-pointer">
+              ⏹ Dừng đồng hồ
+            </button>
+            <button id="uxResetTimerBtn" type="button" class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition cursor-pointer">
+              Đặt lại
+            </button>
+          </div>
+        </div>
+
+        <!-- Form đánh giá 1-5 sao & Góp ý -->
+        <form id="uxFeedbackForm" class="space-y-3.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-300">Tên người kiểm thử (tùy chọn)</label>
+              <input id="testerNameInput" type="text" placeholder="VD: Nguyễn Văn A - D25CNTT" class="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 focus:outline-none focus:border-ptit" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-300">Mức độ hài lòng (1–5 sao)</label>
+              <div id="starRatingGroup" class="flex items-center gap-1.5 pt-1">
+                <button type="button" data-star="1" class="star-btn text-2xl text-amber-400 hover:scale-110 transition cursor-pointer">★</button>
+                <button type="button" data-star="2" class="star-btn text-2xl text-amber-400 hover:scale-110 transition cursor-pointer">★</button>
+                <button type="button" data-star="3" class="star-btn text-2xl text-amber-400 hover:scale-110 transition cursor-pointer">★</button>
+                <button type="button" data-star="4" class="star-btn text-2xl text-amber-400 hover:scale-110 transition cursor-pointer">★</button>
+                <button type="button" data-star="5" class="star-btn text-2xl text-amber-400 hover:scale-110 transition cursor-pointer">★</button>
+                <span id="starLabel" class="ml-2 text-xs font-bold text-slate-600 dark:text-slate-300">5/5 sao</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-300">Góp ý / Điểm cần cải thiện</label>
+            <textarea id="testerCommentInput" rows="2" placeholder="Nhập cảm nhận thật về giao diện, màu sắc, luồng đặt chỗ..." class="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 focus:outline-none focus:border-ptit"></textarea>
+          </div>
+
+          <div class="flex justify-end">
+            <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-ptit hover:bg-ptit-dark text-white shadow-sm transition cursor-pointer">
+              Lưu kết quả kiểm thử
+            </button>
+          </div>
+        </form>
+
+        <!-- Thống kê & Lịch sử kiểm thử -->
+        <div class="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Thống kê UX Test đã ghi nhận</h4>
+            <button id="clearUxLogsBtn" type="button" class="text-[11px] text-rose-600 hover:underline cursor-pointer">Xóa dữ liệu test</button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2.5 text-center">
+            <div class="bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">Số lượt test</div>
+              <div id="uxTotalRuns" class="text-base font-extrabold text-slate-900 dark:text-white">0</div>
+            </div>
+            <div class="bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">Thời gian TB</div>
+              <div id="uxAvgTime" class="text-base font-extrabold text-emerald-600 dark:text-emerald-400">--</div>
+            </div>
+            <div class="bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">Hài lòng TB</div>
+              <div id="uxAvgRating" class="text-base font-extrabold text-amber-500">--</div>
+            </div>
+          </div>
+
+          <div id="uxLogList" class="space-y-2 max-h-40 overflow-y-auto pr-1">
+            <!-- Danh sách lượt test -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 5. TOAST NOTIFICATION ==================== -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
+
+  <!-- ==================== 6. JAVASCRIPT LOGIC ==================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      // ---------- DỮ LIỆU KHỞI TẠO 32 CHỖ NGỒI THƯ VIỆN PTIT ----------
+      // status: 'available' (Xanh), 'reserved' (Vàng), 'occupied' (Đỏ)
+      const initialSeats = [
+        // Khu A: Tự học yên tĩnh (12 chỗ: A01 - A12, một số bàn sát tường có ổ cắm điện)
+        { id: 'A01', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: true,  quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'occupied' },
+        { id: 'A02', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: true,  quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'available' },
+        { id: 'A03', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: false, quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'available' },
+        { id: 'A04', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: true,  quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'available' },
+        { id: 'A05', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: false, quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'reserved' },
+        { id: 'A06', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: true,  quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'occupied' },
+        { id: 'A07', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: false, quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'available' },
+        { id: 'A08', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: true,  quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'available' },
+        { id: 'A09', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: false, quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'occupied' },
+        { id: 'A10', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: true,  quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'occupied' },
+        { id: 'A11', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: false, quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'available' },
+        { id: 'A12', zone: 'A', zoneName: 'Khu A – Tự học yên tĩnh', type: 'quiet', hasOutlet: true,  quietLevel: 'Rất yên tĩnh (Bàn đơn)', status: 'available' },
+
+        // Khu B: Bàn cá nhân có ổ cắm điện (12 chỗ: B01 - B12, tất cả đều có ổ cắm)
+        { id: 'B01', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'occupied' },
+        { id: 'B02', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'available' },
+        { id: 'B03', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'occupied' },
+        { id: 'B04', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'reserved' },
+        { id: 'B05', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'available' },
+        { id: 'B06', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'available' },
+        { id: 'B07', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'occupied' },
+        { id: 'B08', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'available' },
+        { id: 'B09', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'occupied' },
+        { id: 'B10', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'available' },
+        { id: 'B11', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'available' },
+        { id: 'B12', zone: 'B', zoneName: 'Khu B – Bàn cá nhân có ổ điện', type: 'outlet', hasOutlet: true, quietLevel: 'Yên tĩnh tiêu chuẩn', status: 'occupied' },
+
+        // Khu C: Bàn học nhóm 2-4 người (2 cụm bàn x 4 chỗ = 8 chỗ: C01 - C08)
+        { id: 'C01', zone: 'C', cluster: 1, zoneName: 'Khu C – Bàn nhóm (Cụm 1)', type: 'group', hasOutlet: true,  quietLevel: 'Khu thảo luận nhóm', status: 'available' },
+        { id: 'C02', zone: 'C', cluster: 1, zoneName: 'Khu C – Bàn nhóm (Cụm 1)', type: 'group', hasOutlet: true,  quietLevel: 'Khu thảo luận nhóm', status: 'available' },
+        { id: 'C03', zone: 'C', cluster: 1, zoneName: 'Khu C – Bàn nhóm (Cụm 1)', type: 'group', hasOutlet: false, quietLevel: 'Khu thảo luận nhóm', status: 'occupied' },
+        { id: 'C04', zone: 'C', cluster: 1, zoneName: 'Khu C – Bàn nhóm (Cụm 1)', type: 'group', hasOutlet: false, quietLevel: 'Khu thảo luận nhóm', status: 'available' },
+        { id: 'C05', zone: 'C', cluster: 2, zoneName: 'Khu C – Bàn nhóm (Cụm 2)', type: 'group', hasOutlet: true,  quietLevel: 'Khu thảo luận nhóm', status: 'occupied' },
+        { id: 'C06', zone: 'C', cluster: 2, zoneName: 'Khu C – Bàn nhóm (Cụm 2)', type: 'group', hasOutlet: true,  quietLevel: 'Khu thảo luận nhóm', status: 'occupied' },
+        { id: 'C07', zone: 'C', cluster: 2, zoneName: 'Khu C – Bàn nhóm (Cụm 2)', type: 'group', hasOutlet: false, quietLevel: 'Khu thảo luận nhóm', status: 'available' },
+        { id: 'C08', zone: 'C', cluster: 2, zoneName: 'Khu C – Bàn nhóm (Cụm 2)', type: 'group', hasOutlet: false, quietLevel: 'Khu thảo luận nhóm', status: 'available' },
+      ];
+
+      // ---------- TRẠNG THÁI ỨNG DỤNG ----------
+      const state = {
+        seats: JSON.parse(JSON.stringify(initialSeats)),
+        selectedSeatId: 'A04',
+        activeFilter: 'all', // 'all' | 'quiet' | 'outlet' | 'group'
+        onlyAvailable: false,
+        // Phiên đặt chỗ của sinh viên hiện tại:
+        // null hoặc { seatId, studentId, phase: 'reserved' | 'checked_in', remainingSec: 900, studySec: 0 }
+        myBooking: null,
+        countdownInterval: null,
+        studyInterval: null,
+      };
+
+      // ---------- TRẠNG THÁI UX TEST ----------
+      const uxState = {
+        timerRunning: false,
+        startTime: 0,
+        elapsedSec: 0,
+        timerInterval: null,
+        selectedStars: 5,
+        logs: loadUxLogs(),
+      };
+
+      function loadUxLogs() {
+        try {
+          const raw = localStorage.getItem('seatptit_ux_logs');
+          return raw ? JSON.parse(raw) : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function saveUxLogs() {
+        try {
+          localStorage.setItem('seatptit_ux_logs', JSON.stringify(uxState.logs));
+        } catch (e) {
+          // Bỏ qua nếu trình duyệt chặn storage
+        }
+      }
+
+      // ---------- TIỆN ÍCH TOAST THÔNG BÁO ----------
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toastContainer');
+        const toast = document.createElement('div');
+        const styles = {
+          success: 'bg-emerald-600 text-white border-emerald-500',
+          warning: 'bg-amber-500 text-slate-950 border-amber-400',
+          danger: 'bg-rose-600 text-white border-rose-500',
+          info: 'bg-slate-900 text-white dark:bg-slate-800 border-slate-700',
+        };
+        const icons = {
+          success: '✅',
+          warning: '⏰',
+          danger: '⚠️',
+          info: 'ℹ️',
+        };
+
+        toast.className = `pointer-events-auto flex items-start gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium transform transition-all duration-300 translate-y-2 opacity-0 ${styles[type] || styles.info}`;
+        toast.innerHTML = `<span class="text-base leading-none">${icons[type] || 'ℹ️'}</span><div class="flex-1 leading-snug">${message}</div>`;
+        container.appendChild(toast);
+
+        requestAnimationFrame(() => {
+          toast.classList.remove('translate-y-2', 'opacity-0');
+        });
+
+        setTimeout(() => {
+          toast.classList.add('translate-y-2', 'opacity-0');
+          setTimeout(() => toast.remove(), 300);
+        }, 3600);
+      }
+
+      // ---------- ĐỊNH DẠNG THỜI GIAN ----------
+      function formatMMSS(totalSeconds) {
+        const mins = Math.floor(Math.max(0, totalSeconds) / 60);
+        const secs = Math.max(0, totalSeconds) % 60;
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+
+      // ---------- KIỂM TRA GHẾ KHỚP BỘ LỌC (ID02) ----------
+      function isSeatMatched(seat) {
+        if (state.onlyAvailable && seat.status !== 'available') {
+          return false;
+        }
+        if (state.activeFilter === 'quiet') return seat.type === 'quiet';
+        if (state.activeFilter === 'outlet') return seat.hasOutlet === true;
+        if (state.activeFilter === 'group') return seat.type === 'group';
+        return true;
+      }
+
+      // ---------- TẠO PHẦN TỬ NÚT GHẾ ----------
+      function createSeatButton(seat) {
+        const matched = isSeatMatched(seat);
+        const isSelected = state.selectedSeatId === seat.id;
+        const isMySeat = state.myBooking && state.myBooking.seatId === seat.id;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.seatId = seat.id;
+
+        // Màu trạng thái
+        let colorClasses = '';
+        if (seat.status === 'available') {
+          colorClasses = 'bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600';
+        } else if (seat.status === 'reserved') {
+          colorClasses = 'bg-amber-400 hover:bg-amber-500 text-slate-950 border-amber-500';
+        } else {
+          colorClasses = 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700';
+        }
+
+        // Hiệu ứng mờ nếu không khớp bộ lọc
+        const dimClass = matched ? 'opacity-100 scale-100' : 'opacity-25 scale-95';
+        // Viền chọn hoặc viền chỗ của tôi
+        let ringClass = '';
+        if (isMySeat) {
+          ringClass = 'ring-4 ring-ptit dark:ring-red-400 my-seat-highlight';
+        } else if (isSelected) {
+          ringClass = 'ring-3 ring-slate-900 dark:ring-white';
+        }
+
+        btn.className = `seat-transition relative flex flex-col items-center justify-center p-2.5 rounded-xl border font-bold cursor-pointer select-none ${colorClasses} ${dimClass} ${ringClass}`;
+
+        btn.innerHTML = `
+          ${isMySeat ? '<span class="absolute -top-2 px-1.5 py-0.2 rounded-full bg-slate-900 text-white text-[9px] font-extrabold tracking-tight shadow">Của bạn</span>' : ''}
+          <div class="flex items-center gap-1 text-xs sm:text-sm">
+            <span>${seat.id}</span>
+            ${seat.hasOutlet ? '<span title="Có ổ cắm điện" class="text-[11px]">⚡</span>' : ''}
+          </div>
+          <span class="text-[10px] font-medium opacity-90 mt-0.5">
+            ${seat.status === 'available' ? 'Trống' : seat.status === 'reserved' ? 'Chờ QR' : 'Đang ngồi'}
+          </span>
+        `;
+
+        btn.addEventListener('click', () => {
+          state.selectedSeatId = seat.id;
+          renderAll();
+        });
+
+        return btn;
+      }
+
+      // ---------- RENDER SƠ ĐỒ GHẾ & THỐNG KÊ (ID01 & ID02) ----------
+      function renderMapAndStats() {
+        const zoneAGrid = document.getElementById('zoneAGrid');
+        const zoneBGrid = document.getElementById('zoneBGrid');
+        const zoneCContainer = document.getElementById('zoneCContainer');
+
+        zoneAGrid.innerHTML = '';
+        zoneBGrid.innerHTML = '';
+        zoneCContainer.innerHTML = '';
+
+        let availCount = 0;
+        let resCount = 0;
+        let occCount = 0;
+        let matchCount = 0;
+
+        state.seats.forEach((seat) => {
+          if (seat.status === 'available') availCount++;
+          else if (seat.status === 'reserved') resCount++;
+          else occCount++;
+
+          if (isSeatMatched(seat)) matchCount++;
+
+          if (seat.zone === 'A') {
+            zoneAGrid.appendChild(createSeatButton(seat));
+          } else if (seat.zone === 'B') {
+            zoneBGrid.appendChild(createSeatButton(seat));
+          }
+        });
+
+        // Render Khu C theo 2 cụm bàn nhóm
+        [1, 2].forEach((clusterNum) => {
+          const clusterSeats = state.seats.filter((s) => s.zone === 'C' && s.cluster === clusterNum);
+          const clusterBox = document.createElement('div');
+          clusterBox.className = 'p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2';
+          clusterBox.innerHTML = `
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold text-slate-700 dark:text-slate-200">Cụm bàn nhóm ${clusterNum}</span>
+              <span class="text-[11px] text-slate-500 dark:text-slate-400">4 chỗ ngồi</span>
+            </div>
+          `;
+          const grid = document.createElement('div');
+          grid.className = 'grid grid-cols-2 gap-2';
+          clusterSeats.forEach((seat) => grid.appendChild(createSeatButton(seat)));
+          clusterBox.appendChild(grid);
+          zoneCContainer.appendChild(clusterBox);
+        });
+
+        // Cập nhật số liệu Live Status Bar
+        document.getElementById('statAvailable').textContent = availCount;
+        document.getElementById('statReserved').textContent = resCount;
+        document.getElementById('statOccupied').textContent = occCount;
+        document.getElementById('filterMatchCount').textContent = `(Khớp bộ lọc: ${matchCount}/32 vị trí)`;
+      }
+
+      // ---------- RENDER CHI TIẾT GHẾ ĐANG CHỌN ----------
+      function renderSeatDetail() {
+        const container = document.getElementById('seatDetailCard');
+        const seat = state.seats.find((s) => s.id === state.selectedSeatId);
+
+        if (!seat) {
+          container.innerHTML = `<p class="text-xs text-slate-500">Chọn một ghế trên sơ đồ để xem thông tin chi tiết.</p>`;
+          return;
+        }
+
+        const statusBadge = {
+          available: '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">Còn trống</span>',
+          reserved: '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">Đang giữ chỗ chờ QR</span>',
+          occupied: '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">Đã có người ngồi</span>',
+        }[seat.status];
+
+        const hasActiveBooking = Boolean(state.myBooking);
+        const canBook = seat.status === 'available' && !hasActiveBooking;
+
+        let actionHtml = '';
+        if (seat.status === 'available' && !hasActiveBooking) {
+          actionHtml = `
+            <button id="bookSeatBtn" type="button" class="w-full py-3 px-4 rounded-xl bg-ptit hover:bg-ptit-dark text-white font-bold text-sm shadow-sm transition cursor-pointer">
+              Đặt giữ chỗ (15 phút)
+            </button>
+          `;
+        } else if (seat.status === 'available' && hasActiveBooking) {
+          actionHtml = `
+            <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+              Bạn đang giữ hoặc sử dụng ghế <strong>${state.myBooking.seatId}</strong>. Hãy hoàn tất hoặc trả chỗ hiện tại trước khi đặt ghế mới.
+            </div>
+          `;
+        } else if (state.myBooking && state.myBooking.seatId === seat.id) {
+          actionHtml = `
+            <div class="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-800 dark:text-blue-200 font-medium">
+              Đây là vị trí bạn đang thao tác ở thẻ <strong>Phiếu của bạn</strong> phía trên.
+            </div>
+          `;
+        } else {
+          actionHtml = `
+            <button type="button" disabled class="w-full py-2.5 px-4 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-semibold text-xs cursor-not-allowed">
+              Vị trí này hiện không thể đặt
+            </button>
+          `;
+        }
+
+        container.innerHTML = `
+          <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Thông tin vị trí</span>
+              <h3 class="text-xl font-extrabold text-slate-900 dark:text-white">Ghế ${seat.id}</h3>
+            </div>
+            ${statusBadge}
+          </div>
+
+          <div class="py-3.5 space-y-2.5 text-xs sm:text-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-slate-500 dark:text-slate-400">Khu vực:</span>
+              <span class="font-semibold text-slate-800 dark:text-slate-100">${seat.zoneName}</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-slate-500 dark:text-slate-400">Ổ cắm điện laptop:</span>
+              <span class="font-semibold ${seat.hasOutlet ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}">
+                ${seat.hasOutlet ? '⚡ Có sẵn tại bàn' : 'Không có'}
+              </span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-slate-500 dark:text-slate-400">Mức độ yên tĩnh:</span>
+              <span class="font-semibold text-slate-800 dark:text-slate-100">${seat.quietLevel}</span>
+            </div>
+          </div>
+
+          <div class="pt-1">${actionHtml}</div>
+        `;
+
+        if (canBook) {
+          document.getElementById('bookSeatBtn').addEventListener('click', () => bookSeat(seat.id));
+        }
+      }
+
+      // ---------- RENDER PHIẾU GIỮ CHỖ & PHIÊN TỰ HỌC (ID03 & ID04) ----------
+      function renderMySession() {
+        const card = document.getElementById('mySessionCard');
+
+        // Trường hợp chưa đặt chỗ nào
+        if (!state.myBooking) {
+          card.innerHTML = `
+            <div class="p-4 sm:p-5 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-ptit">Phiếu chỗ ngồi của bạn</span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">Chưa đặt chỗ</span>
+              </div>
+              <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                Bạn chưa đặt giữ vị trí nào. Hãy chọn một ghế <strong>màu xanh lá</strong> trên sơ đồ để giữ chỗ trước khi lên thư viện.
+              </p>
+            </div>
+          `;
+          return;
+        }
+
+        const booking = state.myBooking;
+
+        // Giai đoạn 1 (ID03): Đang giữ chỗ, chờ quét QR trong 15 phút
+        if (booking.phase === 'reserved') {
+          card.innerHTML = `
+            <div class="bg-amber-400 text-slate-950 px-4 py-2.5 flex items-center justify-between">
+              <span class="text-xs font-extrabold uppercase tracking-wider">⏳ Phiếu giữ chỗ của bạn</span>
+              <span class="text-xs font-bold bg-slate-950/15 px-2 py-0.5 rounded-md">Ghế ${booking.seatId}</span>
+            </div>
+            <div class="p-4 sm:p-5 space-y-4">
+              <div class="flex items-center justify-between bg-amber-50 dark:bg-amber-950/40 p-3 rounded-xl border border-amber-200 dark:border-amber-800">
+                <div>
+                  <div class="text-[11px] text-amber-800 dark:text-amber-300 font-medium">Thời gian giữ chỗ còn lại</div>
+                  <div id="countdownText" class="text-2xl font-extrabold font-mono text-amber-700 dark:text-amber-400">
+                    ${formatMMSS(booking.remainingSec)}
+                  </div>
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">MSV: <strong>${booking.studentId}</strong></div>
+                </div>
+
+                <!-- Mã QR minh họa tại bàn -->
+                <div class="flex flex-col items-center bg-white p-2 rounded-xl border border-slate-200 shadow-2xs shrink-0">
+                  <svg class="w-14 h-14 text-slate-900" viewBox="0 0 64 64" fill="currentColor" aria-label="Mã QR tại bàn">
+                    <rect x="4" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="4"/>
+                    <rect x="9" y="9" width="8" height="8"/>
+                    <rect x="42" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="4"/>
+                    <rect x="47" y="9" width="8" height="8"/>
+                    <rect x="4" y="42" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="4"/>
+                    <rect x="9" y="47" width="8" height="8"/>
+                    <rect x="28" y="6" width="6" height="6"/>
+                    <rect x="28" y="18" width="6" height="10"/>
+                    <rect x="10" y="28" width="12" height="6"/>
+                    <rect x="30" y="34" width="8" height="8"/>
+                    <rect x="44" y="28" width="6" height="12"/>
+                    <rect x="54" y="34" width="6" height="6"/>
+                    <rect x="28" y="48" width="10" height="6"/>
+                    <rect x="44" y="48" width="14" height="10"/>
+                  </svg>
+                  <span class="text-[9px] font-bold text-slate-700 mt-1">QR BÀN ${booking.seatId}</span>
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <button id="qrCheckinBtn" type="button" class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm transition cursor-pointer">
+                  📷 Quét mã QR Check-in tại bàn
+                </button>
+                <div class="grid grid-cols-2 gap-2">
+                  <button id="simulateExpireBtn" type="button" class="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs border border-slate-200 dark:border-slate-700 transition cursor-pointer">
+                    ⏩ Giả lập quá hạn 15p
+                  </button>
+                  <button id="cancelBookingBtn" type="button" class="py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 font-semibold text-xs border border-rose-200 dark:border-rose-800 transition cursor-pointer">
+                    Hủy giữ chỗ
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+
+          document.getElementById('qrCheckinBtn').addEventListener('click', checkInSeat);
+          document.getElementById('simulateExpireBtn').addEventListener('click', expireBooking);
+          document.getElementById('cancelBookingBtn').addEventListener('click', () => releaseSeat('Đã hủy giữ chỗ và trả ghế về trạng thái trống.'));
+          return;
+        }
+
+        // Giai đoạn 2 (ID04): Đang tự học (Đã xác nhận QR)
+        if (booking.phase === 'checked_in') {
+          card.innerHTML = `
+            <div class="bg-ptit text-white px-4 py-2.5 flex items-center justify-between">
+              <span class="text-xs font-extrabold uppercase tracking-wider">✅ Đang tự học (Đã xác nhận)</span>
+              <span class="text-xs font-bold bg-white/20 px-2 py-0.5 rounded-md">Ghế ${booking.seatId}</span>
+            </div>
+            <div class="p-4 sm:p-5 space-y-4">
+              <div class="flex items-center justify-between bg-rose-50/70 dark:bg-rose-950/30 p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/60">
+                <div>
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400">Thời gian đã ngồi học</div>
+                  <div id="studyDurationText" class="text-2xl font-extrabold font-mono text-ptit dark:text-red-400">
+                    ${formatMMSS(booking.studySec)}
+                  </div>
+                </div>
+                <div class="text-right text-xs">
+                  <div class="text-slate-500 dark:text-slate-400">Sinh viên</div>
+                  <div class="font-bold text-slate-800 dark:text-slate-100">${booking.studentId}</div>
+                </div>
+              </div>
+
+              <button id="releaseSeatBtn" type="button" class="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-bold text-sm shadow-sm transition cursor-pointer">
+                👋 Trả chỗ ngay
+              </button>
+            </div>
+          `;
+
+          document.getElementById('releaseSeatBtn').addEventListener('click', () => {
+            releaseSeat(`Hoàn tất phiên tự học! Ghế ${booking.seatId} đã được trả về trạng thái Còn trống.`);
+          });
+        }
+      }
+
+      // ---------- CÁC HÀNH ĐỘNG NGHIỆP VỤ (ID03 & ID04) ----------
+      function clearBookingTimers() {
+        if (state.countdownInterval) {
+          clearInterval(state.countdownInterval);
+          state.countdownInterval = null;
+        }
+        if (state.studyInterval) {
+          clearInterval(state.studyInterval);
+          state.studyInterval = null;
+        }
+      }
+
+      function bookSeat(seatId) {
+        const studentId = (document.getElementById('studentIdInput').value || 'B25DCCC171').trim().toUpperCase();
+        const seat = state.seats.find((s) => s.id === seatId);
+        if (!seat || seat.status !== 'available') return;
+
+        clearBookingTimers();
+        seat.status = 'reserved';
+        state.myBooking = {
+          seatId: seat.id,
+          studentId,
+          phase: 'reserved',
+          remainingSec: 15 * 60, // 15 phút
+          studySec: 0,
+        };
+
+        state.countdownInterval = setInterval(() => {
+          if (!state.myBooking || state.myBooking.phase !== 'reserved') return;
+          state.myBooking.remainingSec -= 1;
+          const el = document.getElementById('countdownText');
+          if (el) el.textContent = formatMMSS(state.myBooking.remainingSec);
+
+          if (state.myBooking.remainingSec <= 0) {
+            expireBooking();
+          }
+        }, 1000);
+
+        showToast(`Đã giữ ghế ${seat.id} cho MSV ${studentId}. Vui lòng quét QR tại bàn trong 15 phút.`, 'warning');
+        renderAll();
+      }
+
+      function checkInSeat() {
+        if (!state.myBooking || state.myBooking.phase !== 'reserved') return;
+        const seat = state.seats.find((s) => s.id === state.myBooking.seatId);
+        if (!seat) return;
+
+        clearBookingTimers();
+        seat.status = 'occupied';
+        state.myBooking.phase = 'checked_in';
+        state.myBooking.studySec = 0;
+
+        state.studyInterval = setInterval(() => {
+          if (!state.myBooking || state.myBooking.phase !== 'checked_in') return;
+          state.myBooking.studySec += 1;
+          const el = document.getElementById('studyDurationText');
+          if (el) el.textContent = formatMMSS(state.myBooking.studySec);
+        }, 1000);
+
+        showToast(`Check-in QR thành công tại ghế ${seat.id}! Chúc bạn học tập hiệu quả.`, 'success');
+        renderAll();
+      }
+
+      function expireBooking() {
+        if (!state.myBooking) return;
+        const seatId = state.myBooking.seatId;
+        const seat = state.seats.find((s) => s.id === seatId);
+        if (seat) seat.status = 'available';
+
+        clearBookingTimers();
+        state.myBooking = null;
+        showToast(`Đã quá hạn 15 phút check-in QR! Hệ thống tự động hủy giữ chỗ và mở lại ghế ${seatId}.`, 'danger');
+        renderAll();
+      }
+
+      function releaseSeat(customMessage) {
+        if (!state.myBooking) return;
+        const seatId = state.myBooking.seatId;
+        const seat = state.seats.find((s) => s.id === seatId);
+        if (seat) seat.status = 'available';
+
+        clearBookingTimers();
+        state.myBooking = null;
+        showToast(customMessage || `Đã trả ghế ${seatId} về trạng thái Còn trống.`, 'success');
+        renderAll();
+      }
+
+      function renderAll() {
+        renderMapAndStats();
+        renderSeatDetail();
+        renderMySession();
+      }
+
+      // ---------- SỰ KIỆN BỘ LỌC (ID02) ----------
+      document.querySelectorAll('.filter-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeFilter = btn.dataset.filter;
+          document.querySelectorAll('.filter-btn').forEach((b) => {
+            b.className = 'filter-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition cursor-pointer';
+          });
+          btn.className = 'filter-btn active px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-ptit text-white shadow-sm transition cursor-pointer';
+          renderMapAndStats();
+        });
+      });
+
+      document.getElementById('onlyAvailableToggle').addEventListener('change', (e) => {
+        state.onlyAvailable = e.target.checked;
+        renderMapAndStats();
+      });
+
+      // ---------- CHUYỂN ĐỔI LIGHT / DARK MODE ----------
+      const themeToggleBtn = document.getElementById('themeToggleBtn');
+      const sunIcon = document.getElementById('sunIcon');
+      const moonIcon = document.getElementById('moonIcon');
+
+      function applyTheme(isDark) {
+        if (isDark) {
+          document.documentElement.classList.add('dark');
+          sunIcon.classList.remove('hidden');
+          moonIcon.classList.add('hidden');
+        } else {
+          document.documentElement.classList.remove('dark');
+          sunIcon.classList.add('hidden');
+          moonIcon.classList.remove('hidden');
+        }
+      }
+
+      // Khởi tạo theo giao diện hệ thống
+      applyTheme(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+      themeToggleBtn.addEventListener('click', () => {
+        const isDark = !document.documentElement.classList.contains('dark');
+        applyTheme(isDark);
+      });
+
+      // ---------- LOGIC MODAL UX TEST ----------
+      const uxModal = document.getElementById('uxTestModal');
+      const openUxTestBtn = document.getElementById('openUxTestBtn');
+      const closeUxTestBtn = document.getElementById('closeUxTestBtn');
+      const uxTimerDisplay = document.getElementById('uxTimerDisplay');
+      const uxStartTimerBtn = document.getElementById('uxStartTimerBtn');
+      const uxStopTimerBtn = document.getElementById('uxStopTimerBtn');
+      const uxResetTimerBtn = document.getElementById('uxResetTimerBtn');
+
+      function renderUxStats() {
+        const logs = uxState.logs;
+        document.getElementById('uxCountBadge').textContent = logs.length;
+        document.getElementById('uxTotalRuns').textContent = logs.length;
+
+        if (logs.length === 0) {
+          document.getElementById('uxAvgTime').textContent = '--';
+          document.getElementById('uxAvgRating').textContent = '--';
+          document.getElementById('uxLogList').innerHTML =
+            '<p class="text-xs text-slate-400 text-center py-3">Chưa có lượt kiểm thử nào được lưu.</p>';
+          return;
+        }
+
+        const avgTime = logs.reduce((sum, item) => sum + item.duration, 0) / logs.length;
+        const avgRating = logs.reduce((sum, item) => sum + item.stars, 0) / logs.length;
+
+        document.getElementById('uxAvgTime').textContent = `${avgTime.toFixed(1)}s`;
+        document.getElementById('uxAvgRating').textContent = `${avgRating.toFixed(1)}/5 ★`;
+
+        const listEl = document.getElementById('uxLogList');
+        listEl.innerHTML = logs
+          .slice()
+          .reverse()
+          .map(
+            (item, idx) => `
+            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs flex items-start justify-between gap-2">
+              <div>
+                <div class="font-bold text-slate-800 dark:text-slate-100">
+                  #${logs.length - idx} • ${item.name}
+                  <span class="ml-1.5 text-amber-500">${'★'.repeat(item.stars)}</span>
+                </div>
+                <p class="text-slate-600 dark:text-slate-300 mt-0.5">${item.comment || 'Không có ghi chú thêm.'}</p>
+              </div>
+              <span class="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-mono font-bold shrink-0">
+                ${item.duration.toFixed(1)}s
+              </span>
+            </div>
+          `
+          )
+          .join('');
+      }
+
+      openUxTestBtn.addEventListener('click', () => {
+        uxModal.classList.remove('hidden');
+        uxModal.classList.add('flex');
+        renderUxStats();
+      });
+
+      closeUxTestBtn.addEventListener('click', () => {
+        uxModal.classList.add('hidden');
+        uxModal.classList.remove('flex');
+      });
+
+      uxModal.addEventListener('click', (e) => {
+        if (e.target === uxModal) {
+          uxModal.classList.add('hidden');
+          uxModal.classList.remove('flex');
+        }
+      });
+
+      uxStartTimerBtn.addEventListener('click', () => {
+        if (uxState.timerRunning) return;
+        uxState.timerRunning = true;
+        uxState.startTime = performance.now() - uxState.elapsedSec * 1000;
+        uxStartTimerBtn.disabled = true;
+        uxStopTimerBtn.disabled = false;
+
+        uxState.timerInterval = setInterval(() => {
+          uxState.elapsedSec = (performance.now() - uxState.startTime) / 1000;
+          uxTimerDisplay.textContent = `${uxState.elapsedSec.toFixed(1)} giây`;
+        }, 100);
+      });
+
+      uxStopTimerBtn.addEventListener('click', () => {
+        if (!uxState.timerRunning) return;
+        uxState.timerRunning = false;
+        clearInterval(uxState.timerInterval);
+        uxStartTimerBtn.disabled = false;
+        uxStopTimerBtn.disabled = true;
+      });
+
+      uxResetTimerBtn.addEventListener('click', () => {
+        uxState.timerRunning = false;
+        clearInterval(uxState.timerInterval);
+        uxState.elapsedSec = 0;
+        uxTimerDisplay.textContent = '00.0 giây';
+        uxStartTimerBtn.disabled = false;
+        uxStopTimerBtn.disabled = true;
+      });
+
+      // Chọn số sao đánh giá
+      document.querySelectorAll('.star-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = Number(btn.dataset.star);
+          uxState.selectedStars = val;
+          document.getElementById('starLabel').textContent = `${val}/5 sao`;
+          document.querySelectorAll('.star-btn').forEach((s) => {
+            s.classList.toggle('text-amber-400', Number(s.dataset.star) <= val);
+            s.classList.toggle('text-slate-300', Number(s.dataset.star) > val);
+          });
+        });
+      });
+
+      // Lưu kết quả kiểm thử
+      document.getElementById('uxFeedbackForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (uxState.timerRunning) {
+          uxStopTimerBtn.click();
+        }
+        const name = document.getElementById('testerNameInput').value.trim() || 'Sinh viên PTIT';
+        const comment = document.getElementById('testerCommentInput').value.trim();
+        const duration = uxState.elapsedSec > 0 ? Number(uxState.elapsedSec.toFixed(1)) : 12.0;
+
+        uxState.logs.push({
+          name,
+          stars: uxState.selectedStars,
+          comment,
+          duration,
+        });
+        saveUxLogs();
+        renderUxStats();
+
+        document.getElementById('testerCommentInput').value = '';
+        uxResetTimerBtn.click();
+        showToast('Đã lưu kết quả kiểm thử UX Test!', 'success');
+      });
+
+      document.getElementById('clearUxLogsBtn').addEventListener('click', () => {
+        uxState.logs = [];
+        saveUxLogs();
+        renderUxStats();
+        showToast('Đã xóa lịch sử kiểm thử tạm.', 'info');
+      });
+
+      // Khởi chạy giao diện ban đầu
+      renderAll();
+      renderUxStats();
+    })();
+  </script>
+</body>
+</html>
