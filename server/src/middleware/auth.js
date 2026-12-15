@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { HttpError } from '../utils/HttpError.js';
 
-const ROLES = ['student', 'member', 'admin'];
+const ROLES = ['student', 'receptionist', 'admin'];
 
 const readToken = (req) => {
   const [scheme, token] = (req.headers.authorization ?? '').split(' ');
