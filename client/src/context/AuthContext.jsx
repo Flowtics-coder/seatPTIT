@@ -73,7 +73,8 @@ export function AuthProvider({ children }) {
     [applyPayload]
   );
 
-  const isStaff = user?.role === 'receptionist' || user?.role === 'admin';
+  const isAdmin = user?.role === 'admin';
+  const isStaff = user?.role === 'receptionist' || isAdmin;
 
   const value = useMemo(
     () => ({
@@ -82,6 +83,7 @@ export function AuthProvider({ children }) {
       activeBooking,
       loading,
       isAuthenticated: Boolean(user),
+      isAdmin,
       isStaff,
       setPenalty,
       setActiveBooking,
@@ -90,7 +92,7 @@ export function AuthProvider({ children }) {
       register,
       logout,
     }),
-    [user, penalty, activeBooking, loading, isStaff, refreshAuth, login, register, logout]
+    [user, penalty, activeBooking, loading, isAdmin, isStaff, refreshAuth, login, register, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

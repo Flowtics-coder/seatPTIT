@@ -465,10 +465,13 @@ export function buildOpenableLocker({
   interiorMat,
   chromeMat,
   accentColor,
+  width = 0.8,
+  height = 1.98,
+  depth = 0.56,
 }) {
-  const w = 0.54;
-  const h = 1.92;
-  const d = 0.52;
+  const w = width;
+  const h = height;
+  const d = depth;
   const wallT = 0.028;
 
   const group = new THREE.Group();
@@ -476,9 +479,14 @@ export function buildOpenableLocker({
   const lockerUserData = { isLocker: true, lockerIndex: index, lockerNumber: numStr };
   group.userData = lockerUserData;
 
-  // Hollow locker cabinet (back, left, right, top, bottom, mid-shelf)
+  // Hollow locker cabinet (back, outer back skin for freestanding clusters, left, right, top, bottom, mid-shelf)
   const back = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, w), interiorMat);
   back.position.set(d / 2 - wallT / 2, h / 2, 0);
+
+  const backOuter = new THREE.Mesh(new THREE.BoxGeometry(0.012, h, w), bodyMat);
+  backOuter.position.set(d / 2 + 0.004, h / 2, 0);
+  backOuter.castShadow = true;
+  backOuter.receiveShadow = true;
 
   const leftSide = new THREE.Mesh(new THREE.BoxGeometry(d, h, wallT), bodyMat);
   leftSide.position.set(0, h / 2, -w / 2 + wallT / 2);
@@ -498,7 +506,12 @@ export function buildOpenableLocker({
   const shelf2 = new THREE.Mesh(new THREE.BoxGeometry(d - 0.06, 0.02, w - 0.05), interiorMat);
   shelf2.position.set(0.02, 1.46, 0);
 
-  group.add(back, leftSide, rightSide, topPanel, botPanel, shelf1, shelf2);
+  [back, backOuter, leftSide, rightSide, topPanel, botPanel].forEach((m) => {
+    m.frustumCulled = false;
+    m.userData = lockerUserData;
+  });
+
+  group.add(back, backOuter, leftSide, rightSide, topPanel, botPanel, shelf1, shelf2);
 
   // Cute realistic student items tucked inside several lockers (visible when opened!)
   if (index % 3 === 0) {
@@ -587,15 +600,15 @@ export function buildOpenableLocker({
 }
 
 /**
- * Kệ sách gỗ kiến trúc thực thụ với khung mở, 5 tầng kệ và hàng sách 3D đa chiều
+ * Kệ sách gỗ kiến trúc thực thụ với khung mở, 5 tầng kệ và hàng sách 3D đa chiều (hỗ trợ chiều dài tùy chỉnh)
  */
-export function buildDetailedBookshelf(seedIndex, { darkWoodMat, woodMat }) {
+export function buildDetailedBookshelf(seedIndex, { darkWoodMat, woodMat, length = 2.85 }) {
   const g = new THREE.Group();
   const w = 0.7;
   const h = 2.15;
-  const d = 2.85;
+  const d = length;
 
-  // Top crown + plinth base + end walls + thin central spine
+  // Top crown + plinth base + end walls + vertical bay dividers + thin central spine
   const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, d), darkWoodMat);
   base.position.y = 0.07;
   base.castShadow = true;
@@ -613,13 +626,31 @@ export function buildDetailedBookshelf(seedIndex, { darkWoodMat, woodMat }) {
   endBack.position.set(0, h / 2, -d / 2 + 0.025);
   endBack.castShadow = true;
 
-  const midWall = new THREE.Mesh(new THREE.BoxGeometry(w - 0.04, h - 0.15, 0.04), darkWoodMat);
-  midWall.position.set(0, h / 2, 0);
-
   const spineWall = new THREE.Mesh(new THREE.BoxGeometry(0.03, h - 0.15, d - 0.08), darkWoodMat);
   spineWall.position.set(0, h / 2, 0);
 
-  g.add(base, crown, endFront, endBack, midWall, spineWall);
+  g.add(base, crown, endFront, endBack, spineWall);
+  [base, crown, endFront, endBack, spineWall].forEach((m) => {
+    m.frustumCulled = false;
+  });
+
+  // Chia khoang đều theo chiều dài kệ (mỗi khoang ~1.4m)
+  const bayCount = Math.max(2, Math.round(d / 1.4));
+  const usableD = d - 0.1;
+  const baySpan = usableD / bayCount;
+  const compartments = [];
+  for (let bi = 0; bi < bayCount; bi += 1) {
+    const zStart = -usableD / 2 + bi * baySpan + 0.02;
+    const zEnd = -usableD / 2 + (bi + 1) * baySpan - 0.02;
+    compartments.push([zStart, zEnd]);
+    if (bi > 0) {
+      const divZ = -usableD / 2 + bi * baySpan;
+      const divWall = new THREE.Mesh(new THREE.BoxGeometry(w - 0.04, h - 0.15, 0.04), darkWoodMat);
+      divWall.position.set(0, h / 2, divZ);
+      divWall.frustumCulled = false;
+      g.add(divWall);
+    }
+  }
 
   // 4 horizontal shelves + realistic multi-height 3D books on BOTH sides (+X and -X)
   const bookPalette = [
@@ -633,21 +664,18 @@ export function buildDetailedBookshelf(seedIndex, { darkWoodMat, woodMat }) {
     const plank = new THREE.Mesh(new THREE.BoxGeometry(w - 0.03, 0.032, d - 0.06), woodMat);
     plank.position.y = sy;
     plank.receiveShadow = true;
+    plank.frustumCulled = false;
     g.add(plank);
   });
 
   const tierFloors = [0.14, 0.56, 1.0, 1.44];
   tierFloors.forEach((fy, tierIdx) => {
-    // 2 compartments along Z (-1.32..-0.06 and +0.06..+1.32)
-    [
-      [-1.32, -0.06],
-      [0.06, 1.32],
-    ].forEach(([zStart, zEnd], compIdx) => {
+    compartments.forEach(([zStart, zEnd], compIdx) => {
       [-1, 1].forEach((side) => {
         let curZ = zStart + 0.04;
         let bi = seedIndex * 31 + tierIdx * 17 + compIdx * 11 + (side > 0 ? 5 : 0);
         while (curZ < zEnd - 0.14) {
-          const thick = 0.08 + ((bi * 7) % 5) * 0.025;
+          const thick = 0.1 + ((bi * 7) % 5) * 0.028;
           const bh = 0.24 + ((bi * 13) % 6) * 0.022;
           const bDepth = 0.22 + ((bi * 3) % 3) * 0.025;
           if (curZ + thick > zEnd - 0.04) break;
@@ -657,7 +685,7 @@ export function buildDetailedBookshelf(seedIndex, { darkWoodMat, woodMat }) {
           );
           book.position.set(side * (0.04 + bDepth / 2), fy + bh / 2, curZ + thick / 2);
           g.add(book);
-          curZ += thick + ((bi % 7 === 0) ? 0.04 : 0.006);
+          curZ += thick + ((bi % 7 === 0) ? 0.045 : 0.008);
           bi += 1;
         }
       });

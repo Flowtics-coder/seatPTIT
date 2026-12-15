@@ -10,6 +10,7 @@ import {
   UserCircle2,
   ClipboardCheck,
   MapPin,
+  Shield,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -23,10 +24,11 @@ export default function Navbar({
   onOpenHistory,
 }) {
   const { theme, toggleTheme } = useTheme();
-  const { user, penalty, isStaff, logout } = useAuth();
+  const { user, penalty, isAdmin, isStaff, logout } = useAuth();
   const location = useLocation();
 
   const isStaffRoute = location.pathname.startsWith('/receptionist');
+  const isAdminRoute = location.pathname.startsWith('/admin');
   const isBanned = Boolean(penalty?.isBanned && banRemainingSec > 0);
 
   return (
@@ -48,7 +50,7 @@ export default function Navbar({
             </div>
           </Link>
 
-          {stats && !isStaffRoute && (
+          {stats && !isStaffRoute && !isAdminRoute && (
             <div className="hidden xl:flex items-center gap-2 pl-3.5 border-l border-slate-200 dark:border-slate-800 text-xs sm:text-sm">
               <span className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-800 dark:text-slate-100">
                 Tổng {stats.total}
@@ -117,22 +119,36 @@ export default function Navbar({
             </button>
           )}
 
-          {isStaff && (
+          {(isStaffRoute || isAdminRoute) && (
             <Link
-              to={isStaffRoute ? '/' : '/receptionist'}
+              to="/"
+              title="Quay về sơ đồ đặt chỗ 3D"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition"
             >
-              {isStaffRoute ? (
-                <>
-                  <MapPin className="w-4 h-4" />
-                  <span className="hidden md:inline">Về sơ đồ 3D</span>
-                </>
-              ) : (
-                <>
-                  <ClipboardCheck className="w-4 h-4" />
-                  <span className="hidden md:inline">Quản lý phiên</span>
-                </>
-              )}
+              <MapPin className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Về sơ đồ 3D</span>
+            </Link>
+          )}
+
+          {isStaff && !isStaffRoute && (
+            <Link
+              to="/receptionist"
+              title="Chuyển nhanh sang trang Quầy Receptionist"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-ptit hover:bg-ptit-dark text-white shadow-sm transition"
+            >
+              <ClipboardCheck className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Quầy Receptionist</span>
+            </Link>
+          )}
+
+          {isAdmin && !isAdminRoute && (
+            <Link
+              to="/admin"
+              title="Chuyển nhanh sang trang Quản trị Admin"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition"
+            >
+              <Shield className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Quản trị Admin</span>
             </Link>
           )}
 

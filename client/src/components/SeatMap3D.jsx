@@ -29,8 +29,29 @@ const STATUS_COLORS = {
 
 // Đồng bộ chính xác với server/src/data/seatLayout.js (phòng 40m x 28m)
 const ROOM_BOUNDS = { minX: -19.55, maxX: 19.55, minZ: -13.55, maxZ: 13.55 };
-const SINGLE_BANK_ZS = [-1.75, 1.8, 5.35, 8.9];
-const SINGLE_COL_XS = Array.from({ length: 14 }, (_, i) => Number((-16.3 + i * 1.6).toFixed(2)));
+const SINGLE_BANK_ZS = [0.4, 4.4, 8.4];
+const SINGLE_LEFT_XS = Array.from({ length: 8 }, (_, i) => Number((-16.58 + i * 1.28).toFixed(2)));
+const SINGLE_RIGHT_XS = Array.from({ length: 8 }, (_, i) => Number((-4.18 + i * 1.28).toFixed(2)));
+const SINGLE_HALF_TABLES = [
+  { x: -12.1, width: 10.2, cols: SINGLE_LEFT_XS },
+  { x: 0.3, width: 10.2, cols: SINGLE_RIGHT_XS },
+];
+// 6 kệ sách rộng nằm ngang (2 cột x 3 hàng), lấp đầy cân đối khoảng giữa PC và GHE_DON, lối đi dọc ở giữa
+const BOOKSHELF_LENGTH = 8.4;
+const BOOKSHELF_POSITIONS = [
+  // Hàng 1 (gần PC_12)
+  { x: -5.9, z: -8.1 },
+  { x: 5.3, z: -8.1 },
+  // Hàng 2 (giữa)
+  { x: -5.9, z: -5.6 },
+  { x: 5.3, z: -5.6 },
+  // Hàng 3 (phía trên GHE_DON)
+  { x: -5.9, z: -3.1 },
+  { x: 5.3, z: -3.1 },
+];
+
+// 1 dãy Tủ đồ liền mạch duy nhất (16 ngăn #01-#16, dài 12.8m) chạy dọc tường phải
+const LOCKER_BANK = { x: 19.44, zStart: -4.2, stepZ: 0.8, count: 16, width: 0.8, height: 1.98, depth: 0.56 };
 
 export default function SeatMap3D({
   seats = [],
@@ -95,7 +116,7 @@ export default function SeatMap3D({
     // Lưu bằng hardware e.code ('KeyW', 'KeyA', ...) -> chống kẹt phím khi bật UniKey/Shift!
     keys: new Set(),
     fpsState: {
-      pos: new THREE.Vector3(13.2, 1.62, 8.8),
+      pos: new THREE.Vector3(14.6, 1.62, 10.2),
       yaw: -2.35,
       pitch: -0.05,
       targetYaw: -2.35,
@@ -249,8 +270,8 @@ export default function SeatMap3D({
         return;
       }
 
-      // Xuất phát ở sảnh rộng phía trước quầy Receptionist & Cửa vào
-      const spawnPos = new THREE.Vector3(13.2, 1.62, 8.2);
+      // Xuất phát ở sảnh rộng phía trước Cửa ra vào & cạnh quầy Receptionist
+      const spawnPos = new THREE.Vector3(14.6, 1.62, 10.2);
       const spawnYaw = -2.35;
       t.fpsState.pos.copy(spawnPos);
       t.fpsState.targetY = 1.62;
@@ -767,7 +788,7 @@ export default function SeatMap3D({
     const zoneSpecs = [
       { key: 'PTIT_PC', x: -14.8, z: -8.4, w: 6.9, d: 9.8, light: 0xcbe0f0, dark: 0x172540 },
       { key: 'PC_12', x: 0.7, z: -11.3, w: 20.8, d: 3.1, light: 0xd2d7f0, dark: 0x1d1f42 },
-      { key: 'GHE_DON', x: -5.9, z: 3.58, w: 24.6, d: 14.2, light: 0xcfe4d3, dark: 0x10281c },
+      { key: 'GHE_DON', x: -5.9, z: 4.4, w: 23.6, d: 11.1, light: 0xcfe4d3, dark: 0x10281c },
       { key: 'CUA_SO', x: -5.9, z: 12.6, w: 24.6, d: 2.4, light: 0xe3d6ee, dark: 0x26153c },
     ];
     zoneSpecs.forEach((zs) => {
@@ -864,30 +885,30 @@ export default function SeatMap3D({
       addWall(0.09, 3.02, 0.2, mx, 2.28, 14.0, steelMat);
     }
 
-    // Wall behind Receptionist (X: +6.5 to +14.2)
+    // Wall behind Receptionist (X: +6.5 to +14.2) — ngay cạnh Khu ghế cửa sổ
     addWall(7.7, wallH, 0.38, 10.35, wallH / 2, 14.0);
     addWall(7.74, 0.12, 0.42, 10.35, wallH + 0.06, 14.0, wallCapMat);
-    // CỬA VÀO (X: +14.2 to +17.4)
-    addWall(3.2, 0.95, 0.38, 15.8, wallH - 0.475, 14.0);
-    addWall(3.24, 0.12, 0.42, 15.8, wallH + 0.06, 14.0, wallCapMat);
-    // Corner wall (X: +17.4 to +20.0)
-    addWall(2.6, wallH, 0.38, 18.7, wallH / 2, 14.0);
-    addWall(2.64, 0.12, 0.42, 18.7, wallH + 0.06, 14.0, wallCapMat);
+    // CỬA RA VÀO (X: +14.2 to +18.2, rộng 4.0m nằm ngay cạnh Receptionist ở góc dưới bên phải)
+    addWall(4.0, 0.95, 0.38, 16.2, wallH - 0.475, 14.0);
+    addWall(4.04, 0.12, 0.42, 16.2, wallH + 0.06, 14.0, wallCapMat);
+    // Corner wall (X: +18.2 to +20.0)
+    addWall(1.8, wallH, 0.38, 19.1, wallH / 2, 14.0);
+    addWall(1.84, 0.12, 0.42, 19.1, wallH + 0.06, 14.0, wallCapMat);
 
     const welcomeMat = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.02, 1.2),
+      new THREE.BoxGeometry(3.4, 0.02, 1.3),
       new THREE.MeshStandardMaterial({ color: 0x9f1239, roughness: 0.94 })
     );
-    welcomeMat.position.set(15.8, 0.012, 13.3);
+    welcomeMat.position.set(16.2, 0.012, 13.25);
     scene.add(welcomeMat);
 
-    const door1 = new THREE.Mesh(new THREE.BoxGeometry(1.3, 3.05, 0.05), glassMat);
-    door1.position.set(14.55, 1.53, 14.55);
-    door1.rotation.y = 0.5;
+    const door1 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.05, 0.05), glassMat);
+    door1.position.set(14.7, 1.53, 14.62);
+    door1.rotation.y = 0.55;
     scene.add(door1);
-    const door2 = new THREE.Mesh(new THREE.BoxGeometry(1.3, 3.05, 0.05), glassMat);
-    door2.position.set(17.05, 1.53, 14.55);
-    door2.rotation.y = -0.5;
+    const door2 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.05, 0.05), glassMat);
+    door2.position.set(17.7, 1.53, 14.62);
+    door2.rotation.y = -0.55;
     scene.add(door2);
 
     // Ceiling slab + warm beams + LED lights (CHỈ hiện khi vào trong phòng Seat/FPS để không nhìn thủng lên trời!)
@@ -931,7 +952,7 @@ export default function SeatMap3D({
     });
     const bezelMat = new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.35, metalness: 0.3 });
 
-    const addMonitor = (x, y, z, rotY = 0) => {
+    const addMonitor = (x, y, z, rotY = 0, parent = scene) => {
       const g = new THREE.Group();
       const foot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.014, 0.14), steelMat);
       foot.position.y = 0.007;
@@ -949,7 +970,7 @@ export default function SeatMap3D({
       g.add(foot, neck, bezel, display, kb, mouse);
       g.position.set(x, y, z);
       g.rotation.y = rotY;
-      scene.add(g);
+      parent.add(g);
     };
 
     const addWarmLamp = (x, y, z) => {
@@ -1040,42 +1061,47 @@ export default function SeatMap3D({
       addOutlet(px + 0.16, 0.78, -11.3, Math.PI / 2);
     });
 
-    // 7C. 7 KỆ SÁCH CHI TIẾT (2 + 2 + 3) + COLLIDERS
-    [-8.6, -6.2, -2.8, -0.4, 3.0, 5.4, 7.8].forEach((sx, idx) => {
-      const shelf = buildDetailedBookshelf(idx, { darkWoodMat, woodMat });
-      shelf.position.set(sx, 0, -6.5);
+    // 7C. 6 KỆ SÁCH RỘNG XOAY NGANG 90 ĐỘ (2 cột x 3 hàng song song dãy bàn) + AABB COLLIDERS
+    BOOKSHELF_POSITIONS.forEach(({ x, z }, idx) => {
+      const shelf = buildDetailedBookshelf(idx, { darkWoodMat, woodMat, length: BOOKSHELF_LENGTH });
+      shelf.position.set(x, 0, z);
+      shelf.rotation.y = Math.PI / 2;
       scene.add(shelf);
-      addCollider(sx, -6.5, 0.78, 2.98);
+      addCollider(x, z, BOOKSHELF_LENGTH + 0.12, 0.78);
     });
 
-    // 7D. KHU GHẾ ĐƠN (112 GHẾ) -> 4 BÀN DÀI LIỀN BO TRÒN 4 GÓC (cùng 1 hàng là BÀN LIỀN, dọc tách nhau bằng lối đi rộng 1.57m!)
-    const longRoundedTableGeo = createRoundedRectExtrude(23.0, 1.04, 0.38, 0.062, 0.014);
+    // 7D. KHU GHẾ ĐƠN (96 GHẾ) -> 3 DÃY BÀN ĐÔI TÁCH TRÁI - PHẢI (chừa lối đi dọc 2.20m ở chính giữa!)
+    const splitRoundedTableGeo = createRoundedRectExtrude(10.2, 1.04, 0.34, 0.062, 0.014);
     const longLegGeo = new THREE.BoxGeometry(0.065, 0.72, 0.065);
     const longCrossGeo = new THREE.BoxGeometry(0.05, 0.05, 0.78);
+    const halfLegOffsets = [-4.4, -1.47, 1.47, 4.4];
 
     SINGLE_BANK_ZS.forEach((tz) => {
-      const top = new THREE.Mesh(longRoundedTableGeo, woodMat);
-      top.position.set(-5.9, 0.74, tz);
-      top.castShadow = true;
-      top.receiveShadow = true;
-      top.frustumCulled = false; // Không bao giờ biến mất khi đi sát mép bàn!
-      scene.add(top);
-      addCollider(-5.9, tz, 23.0, 1.04);
+      SINGLE_HALF_TABLES.forEach((half) => {
+        const top = new THREE.Mesh(splitRoundedTableGeo, woodMat);
+        top.position.set(half.x, 0.74, tz);
+        top.castShadow = true;
+        top.receiveShadow = true;
+        top.frustumCulled = false; // Không bao giờ biến mất khi đi sát mép bàn!
+        scene.add(top);
+        addCollider(half.x, tz, half.width, 1.04);
 
-      // Chân bàn kiến trúc dọc theo bàn dài liền 23m
-      for (let lx = -16.8; lx <= 5.2; lx += 3.65) {
-        const l1 = new THREE.Mesh(longLegGeo, steelMat);
-        l1.position.set(lx, 0.36, tz - 0.38);
-        const l2 = l1.clone();
-        l2.position.z = tz + 0.38;
-        const bar = new THREE.Mesh(longCrossGeo, steelMat);
-        bar.position.set(lx, 0.16, tz);
-        scene.add(l1, l2, bar);
-      }
+        // Chân bàn thép dọc theo mỗi cụm bàn 10.2m
+        halfLegOffsets.forEach((ox) => {
+          const lx = half.x + ox;
+          const l1 = new THREE.Mesh(longLegGeo, steelMat);
+          l1.position.set(lx, 0.36, tz - 0.38);
+          const l2 = l1.clone();
+          l2.position.z = tz + 0.38;
+          const bar = new THREE.Mesh(longCrossGeo, steelMat);
+          bar.position.set(lx, 0.16, tz);
+          scene.add(l1, l2, bar);
+        });
 
-      // 14 cụm ổ cắm điện chạy đều dọc giữa mặt bàn cho từng cặp 2 ghế đối diện
-      SINGLE_COL_XS.forEach((sx) => {
-        addOutlet(sx, 0.78, tz, 0);
+        // 8 cụm ổ cắm điện trên mỗi nửa bàn cho từng cặp ghế đối diện
+        half.cols.forEach((sx) => {
+          addOutlet(sx, 0.78, tz, 0);
+        });
       });
     });
 
@@ -1098,59 +1124,78 @@ export default function SeatMap3D({
       addOutlet(-16.5 + i * 1.41, 0.78, 13.42, 0);
     }
 
-    // 7F. TRUNG TÂM THÔNG TIN (Top-Right) + 2 GHẾ NHÂN VIÊN (Không đặt chỗ)
-    const infoFront = new THREE.Mesh(new THREE.BoxGeometry(0.64, 1.04, 5.8), quartzMat);
-    infoFront.position.set(15.4, 0.52, -9.0);
+    // 7F. TRUNG TÂM THÔNG TIN (Top-Right) — KÉO RỘNG 7.6M & XOAY 180 ĐỘ (Math.PI) HƯỚNG MẶT CHÍNH DIỆN VỀ RECEPTIONIST (+Z)
+    const infoCenterGroup = new THREE.Group();
+    infoCenterGroup.position.set(15.3, 0, -8.5);
+    infoCenterGroup.rotation.y = Math.PI; // Xoay 180° ngược hướng Receptionist để mặt chính diện quay thẳng về Receptionist!
+
+    const infoFront = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.04, 0.66), quartzMat);
+    infoFront.position.set(0, 0.52, -1.2);
     infoFront.castShadow = true;
     infoFront.frustumCulled = false;
-    const infoSide = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.04, 0.64), quartzMat);
-    infoSide.position.set(17.1, 0.52, -6.4);
-    infoSide.frustumCulled = false;
-    const infoTop1 = new THREE.Mesh(createRoundedRectExtrude(0.78, 5.9, 0.14, 0.06, 0.01), woodMat);
-    infoTop1.position.set(15.4, 1.07, -9.0);
-    infoTop1.frustumCulled = false;
-    const infoTop2 = new THREE.Mesh(createRoundedRectExtrude(3.9, 0.78, 0.14, 0.06, 0.01), woodMat);
-    infoTop2.position.set(17.1, 1.07, -6.4);
-    infoTop2.frustumCulled = false;
-    scene.add(infoFront, infoSide, infoTop1, infoTop2);
-    for (let fz = -11.7; fz <= -6.3; fz += 0.2) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.92, 0.06), darkWoodMat);
-      slat.position.set(15.07, 0.5, fz);
-      scene.add(slat);
-    }
-    addMonitor(15.56, 1.1, -10.1, Math.PI / 2);
-    addMonitor(15.56, 1.1, -7.9, Math.PI / 2);
-    addCollider(15.4, -9.0, 0.82, 5.9);
-    addCollider(17.1, -6.4, 4.0, 0.82);
 
-    // 7G. KHU RECEPTIONIST (Bottom-Right-Center) + 2 GHẾ NHÂN VIÊN (Không đặt chỗ)
-    const recFront = new THREE.Mesh(new THREE.BoxGeometry(5.1, 1.04, 0.66), quartzMat);
-    recFront.position.set(10.8, 0.52, 10.6);
+    const infoSide = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.04, 2.8), quartzMat);
+    infoSide.position.set(-3.47, 0.52, 0.0);
+    infoSide.castShadow = true;
+    infoSide.frustumCulled = false;
+
+    const infoTop1 = new THREE.Mesh(createRoundedRectExtrude(7.75, 0.8, 0.14, 0.06, 0.01), woodMat);
+    infoTop1.position.set(0, 1.07, -1.2);
+    infoTop1.frustumCulled = false;
+
+    const infoTop2 = new THREE.Mesh(createRoundedRectExtrude(0.8, 2.9, 0.14, 0.06, 0.01), woodMat);
+    infoTop2.position.set(-3.47, 1.07, 0.0);
+    infoTop2.frustumCulled = false;
+
+    infoCenterGroup.add(infoFront, infoSide, infoTop1, infoTop2);
+
+    // Lam gỗ trang trí & dải đèn mặt chính diện dài 7.6m (hướng thẳng +Z về Receptionist)
+    for (let ix = -3.55; ix <= 3.55; ix += 0.2) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.035), darkWoodMat);
+      slat.position.set(ix, 0.5, -1.54);
+      infoCenterGroup.add(slat);
+    }
+    const infoGlow = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.05, 0.03), warmLedMat);
+    infoGlow.position.set(0, 0.99, -1.55);
+    infoCenterGroup.add(infoGlow);
+
+    // 2 màn hình máy tính nhân viên đặt cân đối trên quầy rộng 7.6m
+    addMonitor(-1.45, 1.1, -1.12, 0, infoCenterGroup);
+    addMonitor(1.45, 1.1, -1.12, 0, infoCenterGroup);
+    scene.add(infoCenterGroup);
+
+    // AABB Colliders đồng bộ với cụm Trung tâm thông tin mở rộng (X: 11.42..19.18, Z: -9.95..-6.88)
+    addCollider(15.3, -7.3, 7.75, 0.84);
+    addCollider(18.77, -8.5, 0.84, 2.9);
+
+    // 7G. KHU RECEPTIONIST (Đặt sát bên phải Khu ghế cửa sổ CUA_SO và ngay bên trái Cửa ra vào) + 2 GHẾ NHÂN VIÊN
+    const recFront = new THREE.Mesh(new THREE.BoxGeometry(5.0, 1.04, 0.66), quartzMat);
+    recFront.position.set(9.8, 0.52, 11.3);
     recFront.castShadow = true;
     recFront.frustumCulled = false;
-    const recSide = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.04, 2.75), quartzMat);
-    recSide.position.set(8.55, 0.52, 11.8);
+    const recSide = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.04, 2.65), quartzMat);
+    recSide.position.set(7.63, 0.52, 12.45);
     recSide.frustumCulled = false;
-    const recTop1 = new THREE.Mesh(createRoundedRectExtrude(5.25, 0.8, 0.14, 0.06, 0.01), woodMat);
-    recTop1.position.set(10.8, 1.07, 10.6);
+    const recTop1 = new THREE.Mesh(createRoundedRectExtrude(5.15, 0.8, 0.14, 0.06, 0.01), woodMat);
+    recTop1.position.set(9.8, 1.07, 11.3);
     recTop1.frustumCulled = false;
-    const recTop2 = new THREE.Mesh(createRoundedRectExtrude(0.8, 2.85, 0.14, 0.06, 0.01), woodMat);
-    recTop2.position.set(8.55, 1.07, 11.8);
+    const recTop2 = new THREE.Mesh(createRoundedRectExtrude(0.8, 2.75, 0.14, 0.06, 0.01), woodMat);
+    recTop2.position.set(7.63, 1.07, 12.45);
     recTop2.frustumCulled = false;
     scene.add(recFront, recSide, recTop1, recTop2);
 
-    for (let fx = 8.4; fx <= 13.2; fx += 0.2) {
+    for (let fx = 7.45; fx <= 12.15; fx += 0.2) {
       const slat = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.035), darkWoodMat);
-      slat.position.set(fx, 0.5, 10.26);
+      slat.position.set(fx, 0.5, 10.96);
       scene.add(slat);
     }
-    const recGlow = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.05, 0.03), warmLedMat);
-    recGlow.position.set(10.8, 0.99, 10.25);
+    const recGlow = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.05, 0.03), warmLedMat);
+    recGlow.position.set(9.8, 0.99, 10.95);
     scene.add(recGlow);
-    addMonitor(10.0, 1.1, 10.68, 0);
-    addMonitor(11.7, 1.1, 10.68, 0);
-    addCollider(10.8, 10.6, 5.25, 0.84);
-    addCollider(8.55, 11.8, 0.84, 2.85);
+    addMonitor(9.0, 1.1, 11.38, 0);
+    addMonitor(10.7, 1.1, 11.38, 0);
+    addCollider(9.8, 11.3, 5.15, 0.84);
+    addCollider(7.63, 12.45, 0.84, 2.75);
 
     // 2 + 2 Ghế nhân viên (Không đặt chỗ)
     const chairGeos = createChairSharedGeometries();
@@ -1180,19 +1225,19 @@ export default function SeatMap3D({
       addCollider(x, z, 0.54, 0.54);
     };
 
-    addStaffChair(10.0, 12.0, Math.PI, 'Ghế nhân viên Receptionist (Không đặt chỗ)');
-    addStaffChair(11.7, 12.0, Math.PI, 'Ghế nhân viên Receptionist (Không đặt chỗ)');
-    addStaffChair(17.1, -10.1, -Math.PI / 2, 'Ghế nhân viên Trung tâm thông tin (Không đặt chỗ)');
-    addStaffChair(17.1, -7.9, -Math.PI / 2, 'Ghế nhân viên Trung tâm thông tin (Không đặt chỗ)');
+    addStaffChair(9.0, 12.65, Math.PI, 'Ghế nhân viên Receptionist (Không đặt chỗ)');
+    addStaffChair(10.7, 12.65, Math.PI, 'Ghế nhân viên Receptionist (Không đặt chỗ)');
+    addStaffChair(13.85, -8.75, 0, 'Ghế nhân viên Trung tâm thông tin (Không đặt chỗ)');
+    addStaffChair(16.75, -8.75, 0, 'Ghế nhân viên Trung tâm thông tin (Không đặt chỗ)');
 
-    // 7H. 16 TỦ ĐỒ ĐÓNG/MỞ ĐƯỢC (Right wall X = +19.46)
+    // 7H. 1 DÃY TỦ ĐỒ LIỀN MẠCH DUY NHẤT (16 NGĂN #01-#16, DÀI 12.8M) DỌC TƯỜNG BÊN PHẢI + 1 AABB COLLIDER DUY NHẤT
     const lockerBodyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.45, roughness: 0.48 });
     const lockerDoorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.42, roughness: 0.42 });
     const lockerIntMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 });
     const itemAccents = [0x991b1b, 0x1d4ed8, 0x047857, 0xb45309];
 
-    for (let li = 0; li < 16; li += 1) {
-      const lz = -0.3 + li * 0.62;
+    for (let li = 0; li < LOCKER_BANK.count; li += 1) {
+      const lz = Number((LOCKER_BANK.zStart + li * LOCKER_BANK.stepZ).toFixed(2));
       const locker = buildOpenableLocker({
         index: li,
         bodyMat: lockerBodyMat,
@@ -1200,12 +1245,17 @@ export default function SeatMap3D({
         interiorMat: lockerIntMat,
         chromeMat,
         accentColor: itemAccents[li % itemAccents.length],
+        width: LOCKER_BANK.width,
+        height: LOCKER_BANK.height,
+        depth: LOCKER_BANK.depth,
       });
-      locker.group.position.set(19.46, 0, lz);
+      locker.group.position.set(LOCKER_BANK.x, 0, lz);
       scene.add(locker.group);
       threeRef.current.lockers.push(locker);
     }
-    addCollider(19.46, 4.35, 0.66, 10.2);
+    const lockerTotalZ = LOCKER_BANK.count * LOCKER_BANK.stepZ + 0.1;
+    const lockerCenterZ = LOCKER_BANK.zStart + ((LOCKER_BANK.count - 1) * LOCKER_BANK.stepZ) / 2;
+    addCollider(LOCKER_BANK.x, lockerCenterZ, LOCKER_BANK.depth + 0.14, lockerTotalZ);
 
     // 7I. Chậu cây xanh
     const potMat = new THREE.MeshStandardMaterial({ color: 0xc8c0b4, roughness: 0.62 });
@@ -1214,8 +1264,8 @@ export default function SeatMap3D({
       { x: -18.8, z: -12.8, s: 1.15 },
       { x: -18.8, z: 12.8, s: 1.15 },
       { x: 16.4, z: -12.8, s: 1.0 },
-      { x: 7.4, z: 12.8, s: 1.0 },
-      { x: 12.9, z: 10.6, s: 0.4, y: 1.1, noCollide: true },
+      { x: 18.95, z: 12.85, s: 0.95 },
+      { x: 11.95, z: 11.3, s: 0.4, y: 1.1, noCollide: true },
     ].forEach((p) => {
       const pl = buildBotanicalPlant({ potMat, soilMat, stemMat: trunkMat, leafMat1, leafMat2 });
       pl.scale.setScalar(p.s);
@@ -1231,14 +1281,14 @@ export default function SeatMap3D({
     const labelSpecs = [
       { text: 'PTIT PC (24 GHẾ • CÓ PC)', x: -14.8, y: 2.65, z: -8.4, bg: 'rgba(12,74,110,0.88)', w: 460 },
       { text: 'KHU BÀN ĐÔI (12 CHỖ • VÁCH KÍN)', x: 0.7, y: 2.65, z: -11.3, bg: 'rgba(49,46,129,0.88)', w: 540 },
-      { text: 'KỆ SÁCH (7 KỆ)', x: -0.4, y: 2.95, z: -6.5, bg: 'rgba(120,53,15,0.88)', w: 320 },
-      { text: 'KHU GHẾ ĐƠN (112 GHẾ • 4 DÃY BÀN LIỀN)', x: -5.9, y: 2.45, z: 3.58, bg: 'rgba(20,83,45,0.88)', w: 640 },
+      { text: 'KỆ SÁCH (6 KỆ RỘNG • 2 CỘT × 3 HÀNG)', x: -0.3, y: 2.85, z: -5.6, bg: 'rgba(120,53,15,0.88)', w: 500 },
+      { text: 'KHU GHẾ ĐƠN (96 GHẾ • 3 DÃY BÀN ĐÔI)', x: -5.9, y: 2.45, z: 4.4, bg: 'rgba(20,83,45,0.88)', w: 620 },
       { text: 'KHU ĐỐI DIỆN CỬA SỔ (16 GHẾ)', x: -5.9, y: 2.45, z: 12.6, bg: 'rgba(88,28,135,0.88)', w: 500 },
       { text: 'CỬA SỔ', x: -5.9, y: 3.65, z: 14.15, bg: 'rgba(14,116,144,0.86)', w: 230 },
-      { text: 'TRUNG TÂM THÔNG TIN', x: 16.5, y: 2.75, z: -9.0, bg: 'rgba(30,41,59,0.9)', w: 410 },
-      { text: 'TỦ ĐỒ (NHẤN ĐỂ MỞ)', x: 18.8, y: 2.75, z: 4.3, bg: 'rgba(51,65,85,0.9)', w: 380 },
-      { text: 'KHU RECEPTIONIST', x: 10.8, y: 2.65, z: 11.1, bg: 'rgba(159,18,57,0.9)', w: 380 },
-      { text: 'CỬA VÀO', x: 15.8, y: 3.5, z: 14.1, bg: 'rgba(15,23,42,0.9)', w: 230 },
+      { text: 'TRUNG TÂM THÔNG TIN', x: 15.3, y: 2.75, z: -7.5, bg: 'rgba(30,41,59,0.9)', w: 410 },
+      { text: 'TỦ ĐỒ (16 NGĂN • NHẤN ĐỂ MỞ)', x: 18.5, y: 2.75, z: 1.8, bg: 'rgba(51,65,85,0.9)', w: 460 },
+      { text: 'KHU RECEPTIONIST', x: 9.8, y: 2.65, z: 11.6, bg: 'rgba(159,18,57,0.9)', w: 380 },
+      { text: 'CỬA RA VÀO', x: 16.2, y: 3.5, z: 14.1, bg: 'rgba(15,23,42,0.9)', w: 260 },
     ];
     labelSpecs.forEach((ls) => {
       const sp = createTextSprite(ls.text, { bg: ls.bg, width: ls.w || 430 });
@@ -1692,6 +1742,16 @@ export default function SeatMap3D({
     const { steelMat, chromeMat, shellMat } = t.envObjects;
     const nextSeatColliders = [];
 
+    const activeCodes = new Set(seats.map((s) => s.code));
+    t.seatMeshes.forEach((entry, code) => {
+      if (!activeCodes.has(code)) {
+        t.scene.remove(entry.group);
+        entry.fabricMat.dispose();
+        entry.ringMat.dispose();
+        t.seatMeshes.delete(code);
+      }
+    });
+
     seats.forEach((seat) => {
       let entry = t.seatMeshes.get(seat.code);
       if (!entry) {
@@ -1764,7 +1824,7 @@ export default function SeatMap3D({
         ignoreKey: seat.code,
       });
 
-      const colorHex = STATUS_COLORS[seat.status] ?? STATUS_COLORS.available;
+      const colorHex = seat.isMaintenance ? 0x64748b : (STATUS_COLORS[seat.status] ?? STATUS_COLORS.available);
       const isSelected = selectedSeatCode === seat.code;
       const isMatched = !matchedSeatCodes || matchedSeatCodes.has(seat.code);
 
@@ -1939,14 +1999,16 @@ export default function SeatMap3D({
                 <span className="font-extrabold text-sm">{hoveredInfo.seat.code}</span>
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    hoveredInfo.seat.status === 'available'
+                    hoveredInfo.seat.isMaintenance
+                      ? 'bg-slate-500/30 text-slate-200'
+                      : hoveredInfo.seat.status === 'available'
                       ? 'bg-emerald-500/25 text-emerald-300'
                       : hoveredInfo.seat.status === 'pending_payment'
                       ? 'bg-amber-500/25 text-amber-300'
                       : 'bg-rose-500/25 text-rose-300'
                   }`}
                 >
-                  {getStatusLabel(hoveredInfo.seat.status)}
+                  {hoveredInfo.seat.isMaintenance ? 'Đang bảo trì' : getStatusLabel(hoveredInfo.seat.status)}
                 </span>
               </div>
               <div className="text-[11px] text-slate-300 mt-0.5">{hoveredInfo.seat.zoneName}</div>

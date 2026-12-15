@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { Booking } from '../models/Booking.js';
 import { Seat } from '../models/Seat.js';
 import { recordUnpaidHoldPenalty, formatVietnamDateTime } from './penalty.service.js';
+import { emitSeatsUpdated } from '../config/socket.js';
 
 export const HOLD_DURATION_MS = 5 * 60 * 1000; // 5 phút để thanh toán
 
@@ -40,6 +41,7 @@ export async function expireOverdueBookings(now = new Date()) {
     }).select('_id seatId seatCode userId');
 
     let expiredCount = 0;
+    const expiredSeatCodes = [];
 
     for (const item of overdueList) {
       // Atomic update chỉ thành công đúng 1 lần
@@ -78,6 +80,11 @@ export async function expireOverdueBookings(now = new Date()) {
       );
 
       expiredCount += 1;
+      expiredSeatCodes.push(updatedBooking.seatCode);
+    }
+
+    if (expiredCount > 0) {
+      emitSeatsUpdated({ reason: 'expired', seatCodes: expiredSeatCodes });
     }
 
     return expiredCount;

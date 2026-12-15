@@ -20,6 +20,7 @@ export const listSeats = asyncHandler(async (req, res) => {
     available: 0,
     pending_payment: 0,
     occupied: 0,
+    maintenance: 0,
     byZone: {},
   };
 
@@ -29,14 +30,24 @@ export const listSeats = asyncHandler(async (req, res) => {
       available: 0,
       pending_payment: 0,
       occupied: 0,
+      maintenance: 0,
     };
   });
 
   const seats = seatDocs.map((s) => {
-    stats[s.status] = (stats[s.status] || 0) + 1;
+    const isMaint = Boolean(s.isMaintenance);
+    if (isMaint) {
+      stats.maintenance += 1;
+    } else {
+      stats[s.status] = (stats[s.status] || 0) + 1;
+    }
     if (stats.byZone[s.zone]) {
       stats.byZone[s.zone].total += 1;
-      stats.byZone[s.zone][s.status] += 1;
+      if (isMaint) {
+        stats.byZone[s.zone].maintenance += 1;
+      } else {
+        stats.byZone[s.zone][s.status] += 1;
+      }
     }
 
     const isMine = Boolean(s.occupiedByUserId && String(s.occupiedByUserId) === userIdStr);
@@ -60,6 +71,7 @@ export const listSeats = asyncHandler(async (req, res) => {
       pricePerHour: s.pricePerHour,
       position: s.position,
       status: s.status,
+      isMaintenance: isMaint,
       isMine,
       holdExpiresAt: s.holdExpiresAt,
       holdRemainingSeconds,

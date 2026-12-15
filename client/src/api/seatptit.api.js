@@ -28,3 +28,12 @@ export const receptionistApi = {
   checkoutByCode: (code) => http.post('/receptionist/checkout-by-code', { code }),
   unbanUser: (userId) => http.post(`/receptionist/users/${userId}/unban`),
 };
+
+export const adminApi = {
+  overview: () => http.get('/admin/overview'),
+  updateSeat: (code, payload) =>
+    http.patch(`/admin/seats/${encodeURIComponent(code)}`, payload),
+  listUsers: (params = {}) => http.get('/admin/users', { params }),
+  updateUserRole: (userId, role) =>
+    http.patch(`/admin/users/${userId}/role`, { role }),
+};

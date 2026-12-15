@@ -7,7 +7,7 @@ const run = async () => {
   const resetAll = process.argv.includes('--reset');
   await connectDB();
   await ensureBaseSeed({ resetAll });
-  console.log('Hoàn tất seed dữ liệu SeatPTIT (164 chỗ ngồi + tài khoản mẫu).');
+  console.log('Hoàn tất seed dữ liệu SeatPTIT (148 chỗ ngồi + tài khoản mẫu).');
   await mongoose.disconnect();
 };
 
