@@ -1,41 +1,75 @@
 # SeatPTIT – Hệ thống Đặt Chỗ Tự Học 3D (Thư viện PTIT)
 
-Ứng dụng Full-Stack (React + Vite + Three.js + Express + MongoDB) mô phỏng **không gian 3D chân thực chuẩn sơ đồ 164 chỗ ngồi** của Thư viện PTIT, hỗ trợ zoom góc nhìn 360° & di chuyển tự do bằng bàn phím `WASD` như game 3D, giữ chỗ 5 phút thanh toán VietQR, tính giờ tự động và **nút Checkout trực tiếp ngay sau khi thanh toán**, hệ thống chống xí chỗ ảo theo giờ Việt Nam và giao diện Sáng / Tối.
+Ứng dụng Web Full-Stack mô phỏng không gian Thư viện PTIT **2D & 3D trực quan với 148 chỗ ngồi**, đồng bộ trạng thái ghế **tức thì qua Socket.IO**, hỗ trợ giữ chỗ thanh toán VietQR 5 phút, hệ thống phạt 9 bậc chống xí chỗ ảo, Quầy trực Lễ tân (`/receptionist`) và Trang Quản trị (`/admin`).
 
-## Bố cục 164 chỗ ngồi & tiện ích
-- **100% vị trí (164/164)** đều có **ổ cắm điện**.
-- **PTIT PC (24 ghế)**: `PT01` – `PT24` (**duy nhất khu này có sẵn PC** & ổ điện).
-- **Khu bàn đôi • 12 chỗ (6 cặp đối nhau)**: `PC01` – `PC12` (bàn vách ngăn, đèn bàn, ổ điện — không có PC).
-- **Khu ghế đơn (112 ghế)**: `GD001` – `GD112` (8 hàng × 14 cột, mỗi chỗ có ghế + bàn cá nhân + ổ điện).
-- **Khu đối diện cửa sổ (16 ghế)**: `CS01` – `CS16` (hướng thẳng ra cửa sổ kính ngắm bầu trời & khuôn viên 3D, có ổ điện).
-- **Tiện ích / Khu chức năng**: 7 Kệ sách (`2 + 2 + 3`), Trung tâm thông tin, Tủ đồ (16 ngăn), Khu Receptionist, Cửa vào & Cửa sổ kính toàn cảnh trên khuôn viên vuông 3D kèm bầu trời 360°.
+---
 
-## Cách chạy Local
+## 1. Kiến trúc hệ thống
 
-Mở **2 terminal** tại thư mục gốc `seatPTIT-main`:
+| Thành phần | Công nghệ sử dụng |
+| --- | --- |
+| **Frontend** (`client/`) | React 18, Vite 5, Tailwind CSS, Three.js (WebGL 3D), React Router, Socket.IO Client |
+| **Backend** (`server/`) | Node.js (ESM), Express, MongoDB Atlas (Mongoose), JWT, Zod, Socket.IO |
 
-### 1. Khởi chạy Backend (Port 5000)
+---
+
+## 2. Các tính năng chính
+
+- **Sơ đồ 2D & Phòng Thư viện 3D (148 ghế – 100% có ổ cắm điện):**
+  - **PTIT PC (24 ghế):** `PT01` – `PT24` (khu duy nhất có sẵn PC).
+  - **Khu bàn đôi (12 chỗ):** `PC01` – `PC12` (6 cặp bàn vách ngăn kín & đèn bàn).
+  - **Khu ghế đơn (96 ghế):** `GD001` – `GD096` (3 dãy bàn đôi tách 2 cụm Trái – Phải, lối đi dọc chính giữa).
+  - **Khu đối diện cửa sổ (16 ghế):** `CS01` – `CS16` (ngắm bầu trời & khuôn viên 3D).
+  - **Nội thất & tương tác 3D:** 6 kệ sách rộng nằm ngang (2 cột × 3 hàng), dãy 16 tủ đồ liền mạch đóng/mở từng cánh cửa trực quan, Trung tâm thông tin hướng về Receptionist, Cửa ra vào, ngồi thử góc nhìn **360°**, đi bộ **FPS (`WASD`)** có va chạm AABB và giao diện **Sáng / Tối**.
+- **Đồng bộ trạng thái ghế tức thì (Socket.IO):** Mọi thay đổi (giữ chỗ 5 phút, xác nhận thanh toán, hủy giữ chỗ, tự động hết hạn 5 phút, sinh viên tự Checkout, Receptionist Checkout, Admin khóa bảo trì/đổi giá) phát sự kiện `seats:updated` giúp tất cả trình duyệt cập nhật màu ghế và số liệu ngay lập tức.
+- **Đặt giữ chỗ 5 phút & Thanh toán VietQR:** Giữ chỗ 5 phút (Vàng) → xác nhận thanh toán chuyển sang Đỏ và tính giờ tự động; sinh viên có thể tự bấm **Checkout ngay** trên web hoặc nhờ nhân viên tại quầy Receptionist hỗ trợ.
+- **Hệ thống phạt 9 bậc chống xí chỗ ảo:** Tích lũy 3 lần giữ chỗ không thanh toán sẽ tăng dần mức khóa đặt chỗ (`5p → 30p → 1h → 12h → 1 ngày → 1 tuần → 1 tháng → 6 tháng → 1 năm`), tự động reset sau 24 giờ theo giờ Việt Nam (`UTC+7`).
+- **Quầy trực Receptionist (`/receptionist`):** Theo dõi các phiên đang ngồi/chờ thanh toán, Checkout nhanh theo Mã ghế / MSV / Mã Checkout (`CK-...`), tra cứu lịch sử và gỡ cấm tài khoản.
+- **Trang Quản trị Admin (`/admin`):** Dành riêng cho tài khoản `role === 'admin'` với 3 tab:
+  1. **Thống kê & Khung giờ:** KPI doanh thu, lượt đặt chỗ, tỷ lệ lấp đầy theo 4 khu và biểu đồ cột lượt đặt theo 24 khung giờ.
+  2. **Quản lý Ghế & Giá:** Lọc/tìm 148 ghế, bật/tắt khóa bảo trì ghế realtime và chỉnh đơn giá theo từng ghế hoặc cả khu vực.
+  3. **Phân quyền Tài khoản:** Quản lý người dùng và chuyển đổi nhanh vai trò (`student` / `receptionist` / `admin`).
+
+---
+
+## 3. Hướng dẫn cài đặt & chạy Local
+
+### Bước 1: Cấu hình biến môi trường Backend
+Tạo file `server/.env` từ mẫu `server/.env.example`:
+
+```env
+PORT=5000
+MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/seatptit?retryWrites=true&w=majority
+JWT_SECRET=your_jwt_secret_key
+JWT_EXPIRES_IN=7d
+CLIENT_ORIGIN=http://localhost:5173
+```
+
+### Bước 2: Khởi chạy Backend (Cổng `5000`)
 ```powershell
 cd server
 npm install
-npm run seed   # (Tùy chọn - server cũng tự seed 164 ghế & tài khoản mẫu nếu DB trống)
 npm run dev
 ```
+*(Khi khởi động, server tự động kết nối MongoDB, đồng bộ 148 ghế và seed sẵn các tài khoản kiểm thử nếu chưa tồn tại. Có thể chạy thủ công bằng `npm run seed`.)*
 
-### 2. Khởi chạy Frontend (Port 5173)
+### Bước 3: Khởi chạy Frontend (Cổng `5173`)
+Mở terminal thứ 2 tại thư mục gốc dự án:
 ```powershell
 cd client
 npm install
 npm run dev
 ```
 
-Mở trình duyệt tại: **http://localhost:5173**
+Truy cập ứng dụng tại: **http://localhost:5173**
 
-> Hoặc sau khi `npm run build` ở thư mục `client`, bạn có thể chạy duy nhất backend (`cd server; npm start`) và truy cập trực tiếp tại **http://localhost:5000**.
+---
 
-## Đăng ký & Sử dụng
-- Truy cập màn hình đăng nhập và chọn **Đăng ký tài khoản** để tạo tài khoản sinh viên mới trước khi vào đặt chỗ.
-- Trong chế độ **Di chuyển FPS**: dùng `WASD` đi lại (có va chạm vật lý), lia chuột xoay 360°, bấm **`E`** chọn chỗ đặt hoặc mở/đóng tủ đồ, bấm **`F`** để ngồi thử ghế.
+## 4. Tài khoản kiểm thử mặc định
 
-## Cơ sở dữ liệu MongoDB
-- Kết nối tới cùng cụm MongoDB Atlas của dự án Bếp Nhà nhưng lưu tách biệt hoàn toàn ở database **`seatptit`** (cấu hình trong `server/.env`).
+| Vai trò | Email | Mã SV / NV | Mật khẩu |
+| --- | --- | --- | --- |
+| **Admin** | `admin@ptit.edu.vn` | `ADMIN01` | `123456` |
+| **Receptionist** | `receptionist@ptit.edu.vn` | `STAFF01` | `123456` |
+
+*(Sinh viên có thể tự đăng ký tài khoản mới ngay tại màn hình đăng nhập `/auth`.)*

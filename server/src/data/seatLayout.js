@@ -1,9 +1,9 @@
 // server/src/data/seatLayout.js
-// Bố cục mở rộng thoáng đãng 40m x 28m (X: -20..+20, Z: -14..+14) chuẩn 164 chỗ ngồi SEATPTIT
+// Bố cục mở rộng thoáng đãng 40m x 28m (X: -20..+20, Z: -14..+14) chuẩn 148 chỗ ngồi SEATPTIT
 // - 100% vị trí có ổ cắm điện (hasOutlet: true)
 // - Duy nhất khu PTIT PC (24 ghế) có máy tính PC sẵn (hasPC: true)
-// - Khu ghế đơn (112 ghế = 4 cụm bàn dài liền bo tròn 4 góc x 2 hàng đối diện x 14 ghế/hàng),
-//   tất cả bàn cùng 1 hàng ngang là BÀN LIỀN, còn giữa mỗi 2 hàng ngang là lối đi rộng >= 1.55m!
+// - Khu ghế đơn (96 ghế = 3 dãy bàn đôi tách 2 cụm Trái – Phải x 32 ghế/dãy),
+//   chừa lối đi dọc rộng 2.20m ở chính giữa và lối đi ngang thoáng rộng giữa các dãy!
 
 export const ROOM_DIMENSIONS = {
   width: 40,
@@ -32,12 +32,12 @@ export const ZONES_META = {
   },
   GHE_DON: {
     code: 'GHE_DON',
-    name: 'Khu ghế đơn (112 ghế)',
+    name: 'Khu ghế đơn (96 ghế)',
     shortName: 'Khu ghế đơn',
-    description: '4 dãy bàn dài liền bo tròn 4 góc (28 ghế/dãy), lối đi ngang rộng 1.55m giữa mỗi 2 hàng',
+    description: '3 dãy bàn đôi tách 2 cụm Trái – Phải (32 ghế/dãy), có lối đi dọc ở chính giữa',
     color: '#dcfce7',
     pricePerHour: 10000,
-    bounds: { x: -5.9, z: 3.58, width: 24.4, depth: 14.0 },
+    bounds: { x: -5.9, z: 4.4, width: 23.6, depth: 11.1 },
   },
   CUA_SO: {
     code: 'CUA_SO',
@@ -50,25 +50,29 @@ export const ZONES_META = {
   },
 };
 
-// 4 dãy bàn dài liền nhau theo hàng ngang, tách nhau theo hàng dọc với lối đi rộng 1.57m!
-export const SINGLE_ZONE_BANK_ZS = [-1.75, 1.8, 5.35, 8.9];
-// 14 cột ghế đều nhau trên mỗi bàn dài liền (từ -16.30 tới +4.50, giãn cách 1.60m siêu rộng)
-export const SINGLE_ZONE_COL_XS = Array.from({ length: 14 }, (_, i) =>
-  Number((-16.3 + i * 1.6).toFixed(2))
+// 3 dãy bàn đôi theo hàng ngang, mỗi dãy tách đôi Trái - Phải chừa lối đi dọc 2.20m ở giữa (X: -7.00..-4.80)
+export const SINGLE_ZONE_BANK_ZS = [0.4, 4.4, 8.4];
+export const SINGLE_ZONE_LEFT_XS = Array.from({ length: 8 }, (_, i) =>
+  Number((-16.58 + i * 1.28).toFixed(2))
 );
+export const SINGLE_ZONE_RIGHT_XS = Array.from({ length: 8 }, (_, i) =>
+  Number((-4.18 + i * 1.28).toFixed(2))
+);
+export const SINGLE_ZONE_COL_XS = [...SINGLE_ZONE_LEFT_XS, ...SINGLE_ZONE_RIGHT_XS];
 
 export const LANDMARKS = {
   bookshelves: [
-    // Nhóm 2 kệ đầu
-    { id: 'BS1', x: -8.6, z: -6.5, width: 0.76, depth: 2.95 },
-    { id: 'BS2', x: -6.2, z: -6.5, width: 0.76, depth: 2.95 },
-    // Nhóm 2 kệ giữa
-    { id: 'BS3', x: -2.8, z: -6.5, width: 0.76, depth: 2.95 },
-    { id: 'BS4', x: -0.4, z: -6.5, width: 0.76, depth: 2.95 },
-    // Nhóm 3 kệ phải
-    { id: 'BS5', x: 3.0, z: -6.5, width: 0.76, depth: 2.95 },
-    { id: 'BS6', x: 5.4, z: -6.5, width: 0.76, depth: 2.95 },
-    { id: 'BS7', x: 7.8, z: -6.5, width: 0.76, depth: 2.95 },
+    // 6 kệ sách rộng nằm ngang (2 cột x 3 hàng)
+    ...[-8.1, -5.6, -3.1].flatMap((z, rowIdx) =>
+      [-5.9, 5.3].map((x, colIdx) => ({
+        id: `BS${rowIdx * 2 + colIdx + 1}`,
+        x,
+        z,
+        width: 8.4,
+        depth: 0.76,
+        rotationY: Math.PI / 2,
+      }))
+    ),
   ],
   ptitPcTables: [
     { id: 'T1', x: -14.8, z: -11.6, width: 5.9, depth: 0.96 },
@@ -82,23 +86,20 @@ export const LANDMARKS = {
     width: 1.12,
     depth: 1.56,
   })),
-  singleLongTables: SINGLE_ZONE_BANK_ZS.map((z, idx) => ({
-    id: `LONG-${idx + 1}`,
-    x: -5.9,
-    z,
-    width: 23.0,
-    depth: 1.04,
-  })),
-  infoCenter: { x: 16.5, z: -9.0, width: 4.0, depth: 5.8 },
-  receptionist: { x: 10.8, z: 11.4, width: 5.2, depth: 2.5 },
-  entrance: { x: 15.8, z: 14.0, width: 3.2 },
+  singleLongTables: SINGLE_ZONE_BANK_ZS.flatMap((z, idx) => [
+    { id: `LONG-${idx + 1}-L`, x: -12.1, z, width: 10.2, depth: 1.04 },
+    { id: `LONG-${idx + 1}-R`, x: 0.3, z, width: 10.2, depth: 1.04 },
+  ]),
+  infoCenter: { x: 15.3, z: -8.5, width: 7.75, depth: 2.9, rotationY: Math.PI },
+  receptionist: { x: 9.8, z: 12.1, width: 5.15, depth: 2.75 },
+  entrance: { x: 16.2, z: 14.0, width: 4.0 },
   windowWall: { x: -5.9, z: 14.0, width: 24.4 },
-  lockers: { x: 19.45, z: 4.2, width: 0.64, depth: 10.0, count: 16 },
+  lockers: { x: 19.44, z: 1.8, width: 0.7, depth: 12.9, count: 16 },
   plants: [
     { x: -18.8, z: -12.8, scale: 1.15 },
     { x: -18.8, z: 12.8, scale: 1.15 },
-    { x: 16.0, z: -12.8, scale: 1.0 },
-    { x: 7.0, z: 12.8, scale: 1.0 },
+    { x: 16.4, z: -12.8, scale: 1.0 },
+    { x: 18.95, z: 12.85, scale: 0.95 },
   ],
 };
 
@@ -200,22 +201,23 @@ export function generateSeatCatalog() {
     pcIdx += 1;
   });
 
-  // 3. KHU GHẾ ĐƠN (112 ghế = 4 bàn dài liền bo tròn 4 góc x 2 hàng đối diện x 14 ghế/hàng)
+  // 3. KHU GHẾ ĐƠN (96 ghế = 3 dãy bàn đôi tách 2 cụm Trái - Phải x 32 ghế/dãy)
   let gdIdx = 1;
   SINGLE_ZONE_BANK_ZS.forEach((tableZ, bankIdx) => {
-    // Hàng trên của dãy bàn dài (14 ghế hướng +Z vào bàn)
+    // Hàng trên của dãy bàn (8 ghế Trái + 8 ghế Phải hướng +Z vào bàn)
     SINGLE_ZONE_COL_XS.forEach((x, colIdx) => {
+      const sideLabel = colIdx < 8 ? 'Cụm Trái' : 'Cụm Phải';
       seats.push({
         code: `GD${String(gdIdx).padStart(3, '0')}`,
         zone: 'GHE_DON',
         zoneName: ZONES_META.GHE_DON.name,
         row: bankIdx * 2 + 1,
         col: colIdx + 1,
-        tableGroup: `Dãy bàn ${bankIdx + 1} • Hàng ${bankIdx * 2 + 1}`,
+        tableGroup: `Dãy bàn #${bankIdx + 1} (${sideLabel}) • Hàng ${bankIdx * 2 + 1}`,
         hasPC: false,
         hasOutlet: true,
         nearWindow: false,
-        quietLevel: 'Khu tự học yên tĩnh • Bàn dài liền có ổ điện',
+        quietLevel: 'Khu tự học yên tĩnh • Bàn đôi có ổ điện',
         pricePerHour: ZONES_META.GHE_DON.pricePerHour,
         position: {
           x,
@@ -226,19 +228,20 @@ export function generateSeatCatalog() {
       gdIdx += 1;
     });
 
-    // Hàng dưới của dãy bàn dài (14 ghế hướng -Z vào bàn)
+    // Hàng dưới của dãy bàn (8 ghế Trái + 8 ghế Phải hướng -Z vào bàn)
     SINGLE_ZONE_COL_XS.forEach((x, colIdx) => {
+      const sideLabel = colIdx < 8 ? 'Cụm Trái' : 'Cụm Phải';
       seats.push({
         code: `GD${String(gdIdx).padStart(3, '0')}`,
         zone: 'GHE_DON',
         zoneName: ZONES_META.GHE_DON.name,
         row: bankIdx * 2 + 2,
         col: colIdx + 1,
-        tableGroup: `Dãy bàn ${bankIdx + 1} • Hàng ${bankIdx * 2 + 2}`,
+        tableGroup: `Dãy bàn #${bankIdx + 1} (${sideLabel}) • Hàng ${bankIdx * 2 + 2}`,
         hasPC: false,
         hasOutlet: true,
-        nearWindow: bankIdx === 3,
-        quietLevel: 'Khu tự học yên tĩnh • Bàn dài liền có ổ điện',
+        nearWindow: bankIdx === 2,
+        quietLevel: 'Khu tự học yên tĩnh • Bàn đôi có ổ điện',
         pricePerHour: ZONES_META.GHE_DON.pricePerHour,
         position: {
           x,

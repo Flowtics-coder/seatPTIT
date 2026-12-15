@@ -14,6 +14,7 @@ import {
   buildPenaltySummary,
   formatVietnamDateTime,
 } from '../services/penalty.service.js';
+import { emitSeatsUpdated } from '../config/socket.js';
 
 export const getReceptionistDashboard = asyncHandler(async (req, res) => {
   const now = new Date();
@@ -114,6 +115,7 @@ async function executeCheckout(booking, staffUser, now) {
       },
     }
   );
+  emitSeatsUpdated({ reason: 'receptionist_checkout', seatCode: completed.seatCode });
 
   return completed;
 }

@@ -141,11 +141,11 @@ export default function AuthPage() {
                 <Box className="w-4 h-4" />
               </div>
               <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                Không gian 3D chân thực (164 ghế)
+                Không gian 3D chân thực (148 ghế)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                PTIT PC (24), Khu bàn đôi (12), Khu ghế đơn 4 dãy bàn liền (112), Đối diện cửa sổ
-                (16), 7 Kệ sách &amp; 16 Tủ đồ đóng mở được.
+                PTIT PC (24), Khu bàn đôi (12), Khu ghế đơn 3 dãy tách đôi (96), Đối diện cửa sổ
+                (16), 6 Kệ sách rộng &amp; 16 Tủ đồ đóng mở được.
               </p>
             </div>
 

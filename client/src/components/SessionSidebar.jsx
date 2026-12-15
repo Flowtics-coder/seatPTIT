@@ -26,12 +26,13 @@ import {
 function SeatZoneIllustration({ seat }) {
   if (!seat) return null;
 
-  const statusColor =
-    seat.status === 'available'
-      ? { accent: '#10b981', bg: 'from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/30', ring: 'border-emerald-200 dark:border-emerald-800/60' }
-      : seat.status === 'pending_payment'
-      ? { accent: '#f59e0b', bg: 'from-amber-50 to-orange-50 dark:from-amber-950/40 dark:to-orange-950/30', ring: 'border-amber-200 dark:border-amber-800/60' }
-      : { accent: '#e11d48', bg: 'from-rose-50 to-red-50 dark:from-rose-950/40 dark:to-red-950/30', ring: 'border-rose-200 dark:border-rose-800/60' };
+  const statusColor = seat.isMaintenance
+    ? { accent: '#64748b', bg: 'from-slate-100 to-slate-200/70 dark:from-slate-800/70 dark:to-slate-900/70', ring: 'border-slate-300 dark:border-slate-700' }
+    : seat.status === 'available'
+    ? { accent: '#10b981', bg: 'from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/30', ring: 'border-emerald-200 dark:border-emerald-800/60' }
+    : seat.status === 'pending_payment'
+    ? { accent: '#f59e0b', bg: 'from-amber-50 to-orange-50 dark:from-amber-950/40 dark:to-orange-950/30', ring: 'border-amber-200 dark:border-amber-800/60' }
+    : { accent: '#e11d48', bg: 'from-rose-50 to-red-50 dark:from-rose-950/40 dark:to-red-950/30', ring: 'border-rose-200 dark:border-rose-800/60' };
 
   return (
     <div
@@ -55,7 +56,9 @@ function SeatZoneIllustration({ seat }) {
         </div>
         <span
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold ${
-            seat.status === 'available'
+            seat.isMaintenance
+              ? 'bg-slate-500/15 text-slate-700 dark:text-slate-300'
+              : seat.status === 'available'
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : seat.status === 'pending_payment'
               ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
@@ -66,7 +69,7 @@ function SeatZoneIllustration({ seat }) {
             className="w-2 h-2 rounded-full"
             style={{ backgroundColor: statusColor.accent }}
           />
-          {getStatusLabel(seat.status)}
+          {seat.isMaintenance ? 'Đang bảo trì' : getStatusLabel(seat.status)}
         </span>
       </div>
 
@@ -354,7 +357,15 @@ export default function SessionSidebar({
                 Ngồi thử góc nhìn 360° ({selectedSeat.code})
               </button>
 
-              {isBanned ? (
+              {selectedSeat.isMaintenance ? (
+                <button
+                  type="button"
+                  disabled
+                  className="w-full py-3 px-4 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-bold text-sm cursor-not-allowed"
+                >
+                  Ghế đang khóa bảo trì
+                </button>
+              ) : isBanned ? (
                 <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs sm:text-sm text-rose-700 dark:text-rose-300 font-semibold flex items-start gap-2">
                   <Ban className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>

@@ -1,7 +1,9 @@
 // server/src/server.js
+import http from 'node:http';
 import app from './app.js';
 import { env } from './config/env.js';
 import { connectDB } from './config/db.js';
+import { initSocket } from './config/socket.js';
 import { ensureBaseSeed } from './seeds/seedData.js';
 import { expireOverdueBookings } from './services/booking.service.js';
 
@@ -17,8 +19,11 @@ const start = async () => {
   }, 5000);
   sweepInterval.unref?.();
 
-  app.listen(env.PORT, () => {
-    console.log(`SeatPTIT Server chạy tại http://localhost:${env.PORT}`);
+  const httpServer = http.createServer(app);
+  initSocket(httpServer);
+
+  httpServer.listen(env.PORT, () => {
+    console.log(`SeatPTIT Server (+ Socket.IO) chạy tại http://localhost:${env.PORT}`);
   });
 };
 

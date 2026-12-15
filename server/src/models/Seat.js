@@ -51,6 +51,7 @@ const seatSchema = new mongoose.Schema(
     holdExpiresAt: { type: Date, default: null },
     paidAt: { type: Date, default: null },
     isDemoLocked: { type: Boolean, default: false },
+    isMaintenance: { type: Boolean, default: false, index: true },
   },
   { timestamps: true }
 );

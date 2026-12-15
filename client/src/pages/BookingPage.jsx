@@ -19,6 +19,7 @@ import {
   Expand,
 } from 'lucide-react';
 import { seatApi, bookingApi } from '../api/seatptit.api.js';
+import { getSocket } from '../api/socket.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -31,10 +32,10 @@ import PenaltyPanel from '../components/PenaltyPanel.jsx';
 import { formatHHMMSS, formatVND, getBookingStatusLabel } from '../utils/format.js';
 
 const ZONE_FILTERS = [
-  { key: 'ALL', label: 'Tất cả (164)' },
+  { key: 'ALL', label: 'Tất cả (148)' },
   { key: 'PTIT_PC', label: 'PTIT PC (24)' },
   { key: 'PC_12', label: 'Bàn đôi (12)' },
-  { key: 'GHE_DON', label: 'Ghế đơn (112)' },
+  { key: 'GHE_DON', label: 'Ghế đơn (96)' },
   { key: 'CUA_SO', label: 'Cửa sổ (16)' },
 ];
 
@@ -44,7 +45,7 @@ export default function BookingPage() {
   const { showToast } = useToast();
 
   const [seats, setSeats] = useState([]);
-  const [stats, setStats] = useState({ total: 164, available: 0, pending_payment: 0, occupied: 0 });
+  const [stats, setStats] = useState({ total: 148, available: 0, pending_payment: 0, occupied: 0 });
   const [history, setHistory] = useState([]);
   const [loadingMap, setLoadingMap] = useState(true);
 
@@ -84,7 +85,7 @@ export default function BookingPage() {
         }
 
         setSeats(seatRes.data.seats || []);
-        setStats(seatRes.data.stats || { total: 164, available: 0, pending_payment: 0, occupied: 0 });
+        setStats(seatRes.data.stats || { total: 148, available: 0, pending_payment: 0, occupied: 0 });
 
         const nextActive = bookingRes.data.activeBooking || null;
         const prevStatus = prevBookingStatusRef.current;
@@ -115,10 +116,16 @@ export default function BookingPage() {
 
   useEffect(() => {
     syncAll();
-    const poll = setInterval(() => {
+    const socket = getSocket();
+    const handleSeatsUpdated = () => {
       syncAll({ silent: true });
-    }, 4000);
-    return () => clearInterval(poll);
+    };
+    socket.on('seats:updated', handleSeatsUpdated);
+    socket.on('connect', handleSeatsUpdated);
+    return () => {
+      socket.off('seats:updated', handleSeatsUpdated);
+      socket.off('connect', handleSeatsUpdated);
+    };
   }, [syncAll]);
 
   useEffect(() => {
@@ -177,7 +184,7 @@ export default function BookingPage() {
     const set = new Set();
     seats.forEach((s) => {
       if (zoneFilter !== 'ALL' && s.zone !== zoneFilter) return;
-      if (onlyAvailable && s.status !== 'available') return;
+      if (onlyAvailable && (s.status !== 'available' || s.isMaintenance)) return;
       if (amenityFilter === 'pc' && !s.hasPC) return;
       if (amenityFilter === 'window' && !s.nearWindow) return;
       if (q && !s.code.includes(q) && !s.zoneName.toUpperCase().includes(q)) return;
@@ -622,7 +629,7 @@ export default function BookingPage() {
             {loadingMap ? (
               <div className="w-full h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center gap-2 text-sm text-slate-500">
                 <div className="w-8 h-8 rounded-full border-4 border-ptit border-t-transparent animate-spin" />
-                Đang dựng không gian 3D SEATPTIT (164 chỗ ngồi)...
+                Đang dựng không gian 3D SEATPTIT (148 chỗ ngồi)...
               </div>
             ) : viewMode === '3d' ? (
               <SeatMap3D

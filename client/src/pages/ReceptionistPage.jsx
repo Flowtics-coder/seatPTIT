@@ -12,6 +12,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { receptionistApi } from '../api/seatptit.api.js';
+import { getSocket } from '../api/socket.js';
 import { useToast } from '../context/ToastContext.jsx';
 import Navbar from '../components/Navbar.jsx';
 import {
@@ -62,8 +63,16 @@ export default function ReceptionistPage() {
 
   useEffect(() => {
     loadDashboard();
-    const poll = setInterval(() => loadDashboard({ silent: true }), 4000);
-    return () => clearInterval(poll);
+    const socket = getSocket();
+    const handleSeatsUpdated = () => {
+      loadDashboard({ silent: true });
+    };
+    socket.on('seats:updated', handleSeatsUpdated);
+    socket.on('connect', handleSeatsUpdated);
+    return () => {
+      socket.off('seats:updated', handleSeatsUpdated);
+      socket.off('connect', handleSeatsUpdated);
+    };
   }, [loadDashboard]);
 
   useEffect(() => {
@@ -134,7 +143,7 @@ export default function ReceptionistPage() {
                   Quản lý Checkout &amp; Giải phóng chỗ ngồi
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Sinh viên bắt buộc phải ra quầy Receptionist xác nhận Checkout để kết thúc tính giờ và mở lại quyền đặt chỗ mới.
+                  Sinh viên có thể tự bấm <strong>Checkout ngay</strong> trên web hoặc đến quầy Receptionist để nhân viên hỗ trợ Checkout kết thúc tính giờ và mở lại quyền đặt chỗ mới.
                 </p>
               </div>
               <button

@@ -18,6 +18,7 @@ import {
   buildPenaltySummary,
   formatVietnamDateTime,
 } from '../services/penalty.service.js';
+import { emitSeatsUpdated } from '../config/socket.js';
 
 export const getMyBookings = asyncHandler(async (req, res) => {
   const now = new Date();
@@ -94,7 +95,7 @@ export const holdSeat = asyncHandler(async (req, res) => {
   const holdExpiresAt = new Date(now.getTime() + HOLD_DURATION_MS);
 
   const reservedSeat = await Seat.findOneAndUpdate(
-    { code: seatCode, status: 'available' },
+    { code: seatCode, status: 'available', isMaintenance: { $ne: true } },
     {
       $set: {
         status: 'pending_payment',
@@ -110,6 +111,13 @@ export const holdSeat = asyncHandler(async (req, res) => {
     const existingSeat = await Seat.findOne({ code: seatCode }).lean();
     if (!existingSeat) {
       throw new HttpError(404, 'SEAT_NOT_FOUND', `Không tìm thấy ghế ${seatCode}`);
+    }
+    if (existingSeat.isMaintenance) {
+      throw new HttpError(
+        409,
+        'SEAT_MAINTENANCE',
+        `Ghế ${seatCode} đang được khóa bảo trì, vui lòng chọn ghế khác`
+      );
     }
     throw new HttpError(
       409,
@@ -140,6 +148,7 @@ export const holdSeat = asyncHandler(async (req, res) => {
 
     reservedSeat.currentBookingId = booking._id;
     await reservedSeat.save();
+    emitSeatsUpdated({ reason: 'hold', seatCode: reservedSeat.code });
 
     res.status(201).json({
       data: {
@@ -230,6 +239,7 @@ export const confirmPayment = asyncHandler(async (req, res) => {
       },
     }
   );
+  emitSeatsUpdated({ reason: 'pay', seatCode: paidBooking.seatCode });
 
   const user = await User.findById(req.user.id);
   await syncUserPenaltyState(user, now);
@@ -304,6 +314,7 @@ export const cancelPendingHold = asyncHandler(async (req, res) => {
   );
 
   const penaltyResult = await recordUnpaidHoldPenalty(req.user.id, reason, now);
+  emitSeatsUpdated({ reason: mode, seatCode: updated.seatCode });
 
   res.json({
     data: {
@@ -371,6 +382,7 @@ export const checkoutMyBooking = asyncHandler(async (req, res) => {
       },
     }
   );
+  emitSeatsUpdated({ reason: 'student_checkout', seatCode: completed.seatCode });
 
   await syncUserPenaltyState(user, now);
 
