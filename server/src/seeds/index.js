@@ -1,10 +1,13 @@
 // server/src/seeds/index.js
 import mongoose from 'mongoose';
 import { connectDB } from '../config/db.js';
+import { ensureBaseSeed } from './seedData.js';
 
 const run = async () => {
+  const resetAll = process.argv.includes('--reset');
   await connectDB();
-  console.log('Seed script sẵn sàng (chưa có dữ liệu mẫu).');
+  await ensureBaseSeed({ resetAll });
+  console.log('Hoàn tất seed dữ liệu SeatPTIT (164 chỗ ngồi + tài khoản mẫu).');
   await mongoose.disconnect();
 };
 
