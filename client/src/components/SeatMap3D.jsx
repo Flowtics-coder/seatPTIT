@@ -1,4 +1,6 @@
 // client/src/components/SeatMap3D.jsx
+// High-craft architectural 3D library viewer: instanced books & chairs, PBR textures,
+// contact AO decals, warm window sunbeams, smooth FPS physics & hitbox raycasting.
 import { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -6,18 +8,26 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Lock, DoorOpen, Gamepad2, Eye, Compass } from 'lucide-react';
 import { formatVND, getStatusLabel } from '../utils/format.js';
 import {
-  createWoodTexture,
+  createWoodTextures,
   createFabricTextures,
-  createTiledFloorTexture,
+  createTiledFloorTextures,
+  createPlasterWallTexture,
+  createAcousticPanelTexture,
+  createCampusLawnTexture,
+  createContactShadowTexture,
+  createSunbeamFloorTexture,
   createSkyDomeTexture,
   createMonitorScreenTexture,
+  createWallArtTexture,
   createTextSprite,
   createRoundedRectExtrude,
   createChairSharedGeometries,
   buildSculptedChair,
   buildOpenableLocker,
   buildDetailedBookshelf,
+  createInstancedBooksMesh,
   buildBotanicalPlant,
+  buildStudyPropCluster,
   resolvePlayerCollisions,
 } from '../utils/threeHelpers.js';
 
@@ -27,7 +37,7 @@ const STATUS_COLORS = {
   occupied: 0xc81e2b, // Đỏ PTIT (Đã đặt)
 };
 
-// Đồng bộ chính xác với server/src/data/seatLayout.js (phòng 40m x 28m)
+// Đồng bộ chính xác với server/src/data/seatLayout.js (phòng 40m x 28m, 148 ghế)
 const ROOM_BOUNDS = { minX: -19.55, maxX: 19.55, minZ: -13.55, maxZ: 13.55 };
 const SINGLE_BANK_ZS = [0.4, 4.4, 8.4];
 const SINGLE_LEFT_XS = Array.from({ length: 8 }, (_, i) => Number((-16.58 + i * 1.28).toFixed(2)));
@@ -36,22 +46,25 @@ const SINGLE_HALF_TABLES = [
   { x: -12.1, width: 10.2, cols: SINGLE_LEFT_XS },
   { x: 0.3, width: 10.2, cols: SINGLE_RIGHT_XS },
 ];
-// 6 kệ sách rộng nằm ngang (2 cột x 3 hàng), lấp đầy cân đối khoảng giữa PC và GHE_DON, lối đi dọc ở giữa
+
+// 6 kệ sách rộng nằm ngang (2 cột x 3 hàng)
 const BOOKSHELF_LENGTH = 8.4;
 const BOOKSHELF_POSITIONS = [
-  // Hàng 1 (gần PC_12)
   { x: -5.9, z: -8.1 },
   { x: 5.3, z: -8.1 },
-  // Hàng 2 (giữa)
   { x: -5.9, z: -5.6 },
   { x: 5.3, z: -5.6 },
-  // Hàng 3 (phía trên GHE_DON)
   { x: -5.9, z: -3.1 },
   { x: 5.3, z: -3.1 },
 ];
 
-// 1 dãy Tủ đồ liền mạch duy nhất (16 ngăn #01-#16, dài 12.8m) chạy dọc tường phải
+// 1 dãy Tủ đồ liền mạch duy nhất (16 ngăn #01-#16, dài 12.8m) dọc tường phải
 const LOCKER_BANK = { x: 19.44, zStart: -4.2, stepZ: 0.8, count: 16, width: 0.8, height: 1.98, depth: 0.56 };
+
+// Framerate-independent exponential smoothing helper
+function dampFactor(lambda, dt) {
+  return 1 - Math.exp(-lambda * dt);
+}
 
 export default function SeatMap3D({
   seats = [],
@@ -83,6 +96,7 @@ export default function SeatMap3D({
   const seatedCodeRef = useRef(seatedCode);
   const themeRef = useRef(theme);
   const pointerLockedRef = useRef(pointerLocked);
+  const hoveredSeatCodeRef = useRef(null);
 
   seatsRef.current = seats;
   onSelectRef.current = onSelectSeat;
@@ -103,20 +117,27 @@ export default function SeatMap3D({
     camera: null,
     renderer: null,
     controls: null,
+    maxAniso: 8,
     seatMeshes: new Map(),
+    seatHardwareInstanced: null, // { frameMesh, stemMesh, shellMesh, aoMesh, codeToIndex, hiddenIndex }
+    seatHitboxes: [],
+    studyProps: new Map(),
     sharedChairGeos: null,
     lockers: [],
     staffChairs: [],
     staticColliders: [],
     seatColliders: [],
+    allColliders: [],
     labelGroup: null,
     ceilingGroup: null,
     envObjects: {},
     transition: null,
-    // Lưu bằng hardware e.code ('KeyW', 'KeyA', ...) -> chống kẹt phím khi bật UniKey/Shift!
+    targetFov: 45,
     keys: new Set(),
     fpsState: {
       pos: new THREE.Vector3(14.6, 1.62, 10.2),
+      vel: new THREE.Vector3(0, 0, 0),
+      walkPhase: 0,
       yaw: -2.35,
       pitch: -0.05,
       targetYaw: -2.35,
@@ -127,6 +148,7 @@ export default function SeatMap3D({
       lastY: 0,
       seatedSeatCode: null,
       standReturnPos: null,
+      sitLerp: null, // Smooth sit/stand interpolation inside FPS mode
     },
   });
 
@@ -152,7 +174,7 @@ export default function SeatMap3D({
     }
   }, []);
 
-  const startTransition = useCallback((toPos, toTarget, duration = 640, onComplete = null) => {
+  const startTransition = useCallback((toPos, toTarget, duration = 620, onComplete = null, toFov = null) => {
     const t = threeRef.current;
     if (!t.camera || !t.controls) return;
     t.transition = {
@@ -162,11 +184,14 @@ export default function SeatMap3D({
       toPos: toPos.clone(),
       fromTarget: t.controls.target.clone(),
       toTarget: toTarget.clone(),
+      fromFov: t.camera.fov,
+      toFov: toFov ?? t.camera.fov,
       onComplete,
     };
+    if (toFov != null) t.targetFov = toFov;
   }, []);
 
-  // Ngồi thử vào 1 ghế (dùng cả khi bấm F trong FPS hoặc khi nhấn nút Ngồi thử / click ghế)
+  // Ngồi thử vào 1 ghế (mượt mà trong cả FPS lẫn chế độ click ghế!)
   const sitInSeat = useCallback(
     (seat, { keepFpsMode = false } = {}) => {
       if (!seat) return;
@@ -183,7 +208,6 @@ export default function SeatMap3D({
       const lookDir = new THREE.Vector3(Math.sin(rotY), -0.08, Math.cos(rotY)).normalize();
       const targetPos = eyePos.clone().addScaledVector(lookDir, 4.0);
 
-      // Vị trí đứng dậy an toàn phía sau lưng ghế (lối đi rộng)
       const backStep = new THREE.Vector3(
         seat.position.x - Math.sin(rotY) * 0.72,
         1.62,
@@ -193,13 +217,30 @@ export default function SeatMap3D({
         backStep.x,
         backStep.z,
         0.25,
-        t.staticColliders.concat(t.seatColliders),
+        t.allColliders.length ? t.allColliders : t.staticColliders,
         ROOM_BOUNDS,
         new Set([seat.code])
       );
       t.fpsState.standReturnPos = new THREE.Vector3(safeReturn.x, 1.62, safeReturn.z);
       t.fpsState.seatedSeatCode = seat.code;
+      t.fpsState.vel.set(0, 0, 0);
       setSeatedCode(seat.code);
+
+      if (keepFpsMode) {
+        t.transition = null;
+        t.targetFov = 66;
+        t.fpsState.sitLerp = {
+          startTime: performance.now(),
+          duration: 320,
+          fromPos: t.fpsState.pos.clone(),
+          toPos: eyePos.clone(),
+        };
+        t.fpsState.targetY = eyeHeight;
+        t.fpsState.targetYaw = rotY;
+        t.fpsState.targetPitch = -0.08;
+        onNotifyRef.current?.(`Đang ngồi thử tại ghế ${seat.code} — Nhấn F hoặc WASD để đứng dậy`, 'info');
+        return;
+      }
 
       t.fpsState.pos.copy(eyePos);
       t.fpsState.targetY = eyeHeight;
@@ -207,31 +248,18 @@ export default function SeatMap3D({
       t.fpsState.targetYaw = rotY;
       t.fpsState.pitch = -0.08;
       t.fpsState.targetPitch = -0.08;
-
-      if (keepFpsMode) {
-        t.transition = null;
-        t.camera.position.copy(eyePos);
-        t.camera.fov = 66;
-        t.camera.updateProjectionMatrix();
-        onNotifyRef.current?.(`Đang ngồi thử tại ghế ${seat.code} — Nhấn F hoặc WASD để đứng dậy`, 'info');
-        return;
-      }
+      t.fpsState.sitLerp = null;
 
       exitFpsPointerLock();
       t.controls.enabled = false;
       updateMode('seat_view');
 
-      startTransition(eyePos, targetPos, 640, () => {
-        if (t.camera) {
-          t.camera.fov = 66;
-          t.camera.updateProjectionMatrix();
-        }
-      });
+      startTransition(eyePos, targetPos, 640, null, 66);
     },
     [startTransition, exitFpsPointerLock, updateMode]
   );
 
-  // Đứng dậy khỏi ghế đang ngồi thử trong chế độ FPS
+  // Đứng dậy mượt khỏi ghế đang ngồi thử trong chế độ FPS
   const standUpFromSeat = useCallback(() => {
     const t = threeRef.current;
     if (!t.fpsState.seatedSeatCode) return;
@@ -240,13 +268,19 @@ export default function SeatMap3D({
     t.fpsState.seatedSeatCode = null;
     setSeatedCode(null);
     if (ret) {
-      t.fpsState.pos.set(ret.x, 1.62, ret.z);
+      t.fpsState.sitLerp = {
+        startTime: performance.now(),
+        duration: 280,
+        fromPos: t.fpsState.pos.clone(),
+        toPos: new THREE.Vector3(ret.x, 1.62, ret.z),
+      };
     }
     t.fpsState.targetY = 1.62;
+    t.targetFov = 68;
     onNotifyRef.current?.(`Đã đứng dậy khỏi ghế ${prevCode}`, 'info');
   }, []);
 
-  // Bật chế độ di chuyển FPS (chỉ bật khi ấn nút!)
+  // Bật chế độ di chuyển FPS
   const enterFpsWalkMode = useCallback(
     (fromCurrentSeat = false) => {
       const t = threeRef.current;
@@ -255,22 +289,28 @@ export default function SeatMap3D({
       t.controls.enabled = false;
       t.transition = null;
       t.keys.clear();
+      t.fpsState.vel.set(0, 0, 0);
+      t.fpsState.sitLerp = null;
 
       if (fromCurrentSeat && cameraModeRef.current === 'seat_view' && t.fpsState.seatedSeatCode) {
-        // Đứng dậy ngay tại lối đi bên cạnh ghế đang xem
         const ret = t.fpsState.standReturnPos;
-        if (ret) t.fpsState.pos.set(ret.x, 1.62, ret.z);
+        if (ret) {
+          t.fpsState.sitLerp = {
+            startTime: performance.now(),
+            duration: 300,
+            fromPos: t.fpsState.pos.clone(),
+            toPos: new THREE.Vector3(ret.x, 1.62, ret.z),
+          };
+        }
         t.fpsState.seatedSeatCode = null;
         setSeatedCode(null);
         t.fpsState.targetY = 1.62;
+        t.targetFov = 68;
         updateMode('fps_walk');
-        t.camera.fov = 68;
-        t.camera.updateProjectionMatrix();
         requestFpsPointerLock();
         return;
       }
 
-      // Xuất phát ở sảnh rộng phía trước Cửa ra vào & cạnh quầy Receptionist
       const spawnPos = new THREE.Vector3(14.6, 1.62, 10.2);
       const spawnYaw = -2.35;
       t.fpsState.pos.copy(spawnPos);
@@ -284,6 +324,7 @@ export default function SeatMap3D({
 
       updateMode('fps_walk');
       t.camera.position.copy(spawnPos);
+      t.targetFov = 68;
       t.camera.fov = 68;
       t.camera.updateProjectionMatrix();
       requestFpsPointerLock();
@@ -299,6 +340,7 @@ export default function SeatMap3D({
 
       exitFpsPointerLock();
       t.fpsState.seatedSeatCode = null;
+      t.fpsState.sitLerp = null;
       setSeatedCode(null);
 
       const rotY = seat.position?.rotationY ?? 0;
@@ -310,16 +352,18 @@ export default function SeatMap3D({
       updateMode('seat_orbit');
       t.controls.enabled = false;
 
-      startTransition(destPos, seatCenter, 580, () => {
-        if (t.camera) {
-          t.camera.fov = 48;
-          t.camera.updateProjectionMatrix();
-        }
-        t.controls.minDistance = 1.6;
-        t.controls.maxDistance = 64;
-        t.controls.enablePan = true;
-        t.controls.enabled = true;
-      });
+      startTransition(
+        destPos,
+        seatCenter,
+        580,
+        () => {
+          t.controls.minDistance = 1.6;
+          t.controls.maxDistance = 64;
+          t.controls.enablePan = true;
+          t.controls.enabled = true;
+        },
+        48
+      );
     },
     [startTransition, exitFpsPointerLock, updateMode]
   );
@@ -330,21 +374,25 @@ export default function SeatMap3D({
     exitFpsPointerLock();
     t.keys.clear();
     t.fpsState.seatedSeatCode = null;
+    t.fpsState.sitLerp = null;
+    t.fpsState.vel.set(0, 0, 0);
     setSeatedCode(null);
     setCrosshairPrompt('');
     updateMode('overview');
     t.controls.enabled = false;
 
-    startTransition(new THREE.Vector3(0, 31.5, 30.0), new THREE.Vector3(0, 0, 0.4), 640, () => {
-      if (t.camera) {
-        t.camera.fov = 45;
-        t.camera.updateProjectionMatrix();
-      }
-      t.controls.minDistance = 3.2;
-      t.controls.maxDistance = 68;
-      t.controls.enablePan = true;
-      t.controls.enabled = true;
-    });
+    startTransition(
+      new THREE.Vector3(0, 31.5, 30.0),
+      new THREE.Vector3(0, 0, 0.4),
+      640,
+      () => {
+        t.controls.minDistance = 3.2;
+        t.controls.maxDistance = 68;
+        t.controls.enablePan = true;
+        t.controls.enabled = true;
+      },
+      45
+    );
   }, [startTransition, exitFpsPointerLock, updateMode]);
 
   const goTopView = useCallback(() => {
@@ -353,40 +401,43 @@ export default function SeatMap3D({
     exitFpsPointerLock();
     t.keys.clear();
     t.fpsState.seatedSeatCode = null;
+    t.fpsState.sitLerp = null;
     setSeatedCode(null);
     setCrosshairPrompt('');
     updateMode('overview');
     t.controls.enabled = false;
 
-    startTransition(new THREE.Vector3(0, 46.5, 2.4), new THREE.Vector3(0, 0, 0), 600, () => {
-      if (t.camera) {
-        t.camera.fov = 45;
-        t.camera.updateProjectionMatrix();
-      }
-      t.controls.minDistance = 3.2;
-      t.controls.maxDistance = 68;
-      t.controls.enablePan = true;
-      t.controls.enabled = true;
-    });
+    startTransition(
+      new THREE.Vector3(0, 46.5, 2.4),
+      new THREE.Vector3(0, 0, 0),
+      600,
+      () => {
+        t.controls.minDistance = 3.2;
+        t.controls.maxDistance = 68;
+        t.controls.enablePan = true;
+        t.controls.enabled = true;
+      },
+      45
+    );
   }, [startTransition, exitFpsPointerLock, updateMode]);
 
   const handleZoomStep = useCallback((dir) => {
     const t = threeRef.current;
     if (!t.camera || !t.controls) return;
     if (cameraModeRef.current === 'seat_view' || cameraModeRef.current === 'fps_walk') {
-      t.camera.fov = Math.max(36, Math.min(82, t.camera.fov + dir * -7));
-      t.camera.updateProjectionMatrix();
+      t.targetFov = Math.max(34, Math.min(84, t.targetFov + dir * -7));
     } else {
       const offset = t.camera.position.clone().sub(t.controls.target);
       const factor = dir > 0 ? 0.78 : 1.28;
       const newLen = Math.max(3.2, Math.min(66, offset.length() * factor));
       offset.setLength(newLen);
-      t.camera.position.copy(t.controls.target).add(offset);
-      t.controls.update();
+      const destPos = t.controls.target.clone().add(offset);
+      startTransition(destPos, t.controls.target, 240, () => {
+        t.controls.enabled = true;
+      });
     }
-  }, []);
+  }, [startTransition]);
 
-  // Nhận lệnh điều khiển từ thanh Taskbar phía trên (Toàn cảnh / Nhìn từ trên / FPS / Zoom / Ngồi thử)
   useEffect(() => {
     if (!cameraCommand) return;
     if (cameraCommand.type === 'overview') goOverview();
@@ -400,13 +451,11 @@ export default function SeatMap3D({
     }
   }, [cameraCommand, sitInSeat, enterFpsWalkMode, goOverview, goTopView, handleZoomStep]);
 
-  // PointerLock sync
   useEffect(() => {
     const onLockChange = () => {
       const dom = threeRef.current.renderer?.domElement;
       const locked = Boolean(dom && document.pointerLockElement === dom);
       setPointerLocked(locked);
-      // Xóa mọi phím đang lưu khi đổi trạng thái khóa chuột để chống kẹt phím!
       threeRef.current.keys.clear();
     };
     document.addEventListener('pointerlockchange', onLockChange);
@@ -420,7 +469,7 @@ export default function SeatMap3D({
     locker.targetAngle = locker.isOpen ? -1.85 : 0;
   }, []);
 
-  // Raycast từ tâm ngắm FPS
+  // Ultra-fast raycast using lightweight hitboxes (no high-poly mesh traversal!)
   const pickFromCenter = useCallback(() => {
     const t = threeRef.current;
     if (!t.camera) return null;
@@ -428,14 +477,12 @@ export default function SeatMap3D({
     rc.setFromCamera(new THREE.Vector2(0, 0), t.camera);
     rc.far = 5.5;
 
-    const interactables = [];
-    t.lockers.forEach((lk) => interactables.push(lk.group));
-    t.seatMeshes.forEach((entry) => {
-      if (entry.group.visible) interactables.push(entry.group);
-    });
-    t.staffChairs.forEach((sc) => interactables.push(sc));
+    const targets = [];
+    for (let i = 0; i < t.seatHitboxes.length; i += 1) targets.push(t.seatHitboxes[i]);
+    for (let i = 0; i < t.lockers.length; i += 1) targets.push(t.lockers[i].group);
+    for (let i = 0; i < t.staffChairs.length; i += 1) targets.push(t.staffChairs[i]);
 
-    const hits = rc.intersectObjects(interactables, true);
+    const hits = rc.intersectObjects(targets, true);
     for (const hit of hits) {
       let obj = hit.object;
       while (obj) {
@@ -448,6 +495,7 @@ export default function SeatMap3D({
           };
         }
         if (obj.userData?.isSeat) {
+          if (t.fpsState.seatedSeatCode === obj.userData.seatCode) break;
           return { type: 'seat', seatCode: obj.userData.seatCode, distance: hit.distance };
         }
         if (obj.userData?.isStaffChair) {
@@ -459,7 +507,7 @@ export default function SeatMap3D({
     return null;
   }, []);
 
-  // ---------------- KEYBOARD CONTROLLER (DÙNG e.code + CHẶN e.repeat -> 100% KHÔNG KẸT/SPAM PHÍM!) ----------------
+  // ---------------- KEYBOARD CONTROLLER (e.code + e.repeat guard) ----------------
   useEffect(() => {
     const isTyping = () => {
       const tag = document.activeElement?.tagName;
@@ -470,7 +518,6 @@ export default function SeatMap3D({
       if (isTyping()) return;
       const code = e.code;
 
-      // Chặn spam sự kiện khi người dùng nhấn giữ phím!
       if (e.repeat) {
         if (
           cameraModeRef.current === 'fps_walk' &&
@@ -486,7 +533,6 @@ export default function SeatMap3D({
         return;
       }
 
-      // Phím E: Chọn chỗ để đặt (hoặc mở/đóng tủ đồ)
       if (code === 'KeyE' && (cameraModeRef.current === 'fps_walk' || cameraModeRef.current === 'seat_view')) {
         e.preventDefault();
         if (cameraModeRef.current === 'fps_walk') {
@@ -509,7 +555,6 @@ export default function SeatMap3D({
         return;
       }
 
-      // Phím F: Ngồi thử vào ghế đang ngắm (hoặc đứng dậy nếu đang ngồi thử!)
       if (code === 'KeyF' && cameraModeRef.current === 'fps_walk') {
         e.preventDefault();
         if (threeRef.current.fpsState.seatedSeatCode) {
@@ -530,23 +575,12 @@ export default function SeatMap3D({
       if (cameraModeRef.current === 'fps_walk') {
         if (
           [
-            'KeyW',
-            'KeyA',
-            'KeyS',
-            'KeyD',
-            'ShiftLeft',
-            'ShiftRight',
-            'KeyC',
-            'KeyQ',
-            'Space',
-            'ArrowUp',
-            'ArrowDown',
-            'ArrowLeft',
-            'ArrowRight',
+            'KeyW', 'KeyA', 'KeyS', 'KeyD',
+            'ShiftLeft', 'ShiftRight', 'KeyC', 'KeyQ', 'Space',
+            'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
           ].includes(code)
         ) {
           if (code === 'Space' || code.startsWith('Arrow')) e.preventDefault();
-          // Nếu đang ngồi thử mà bấm WASD hoặc Space -> tự đứng dậy đi tiếp!
           if (
             threeRef.current.fpsState.seatedSeatCode &&
             ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'].includes(code)
@@ -591,46 +625,58 @@ export default function SeatMap3D({
     if (!container) return;
 
     threeRef.current.seatMeshes.clear();
+    threeRef.current.seatHitboxes = [];
+    threeRef.current.seatHardwareInstanced = null;
+    threeRef.current.studyProps.clear();
     threeRef.current.sharedChairGeos = null;
     threeRef.current.lockers = [];
     threeRef.current.staffChairs = [];
     threeRef.current.staticColliders = [];
     threeRef.current.seatColliders = [];
+    threeRef.current.allColliders = [];
 
     const width = container.clientWidth || 880;
     const height = container.clientHeight || 580;
     const isDarkInit = themeRef.current === 'dark';
 
     const scene = new THREE.Scene();
+    // Subtle far-distance atmospheric fog for depth outside windows
+    scene.fog = new THREE.FogExp2(isDarkInit ? 0x0b1224 : 0xdde7ef, isDarkInit ? 0.0052 : 0.0034);
 
-    // near = 0.04 giúp đi sát đồ vật không bị cắt/biến mất!
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.04, 340);
     camera.position.set(0, 31.5, 30.0);
+    threeRef.current.targetFov = 45;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isDarkInit ? 0.76 : 0.82;
+    renderer.toneMappingExposure = isDarkInit ? 0.84 : 0.9;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    threeRef.current.maxAniso = maxAniso;
+
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
-    const envRT = pmremGenerator.fromScene(roomEnv, 0.05);
+    const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = isDarkInit ? 0.24 : 0.34;
+    scene.environmentIntensity = isDarkInit ? 0.28 : 0.4;
     roomEnv.dispose();
     pmremGenerator.dispose();
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
-    controls.rotateSpeed = 0.85;
-    controls.zoomSpeed = 1.45;
-    controls.panSpeed = 1.1;
+    controls.dampingFactor = 0.065;
+    controls.rotateSpeed = 0.82;
+    controls.zoomSpeed = 1.35;
+    controls.panSpeed = 1.05;
     controls.screenSpacePanning = false;
     controls.target.set(0, 0, 0.4);
     controls.maxPolarAngle = Math.PI * 0.465;
@@ -648,54 +694,92 @@ export default function SeatMap3D({
       });
     };
 
-    // 1. 360° WARM SKY DOME
+    // Contact AO shadow helper (soft architectural grounding under every furniture piece!)
+    const rectAoTex = createContactShadowTexture('rect');
+    const radialAoTex = createContactShadowTexture('radial');
+    const rectAoMat = new THREE.MeshBasicMaterial({
+      map: rectAoTex,
+      transparent: true,
+      opacity: isDarkInit ? 0.42 : 0.62,
+      depthWrite: false,
+    });
+    const radialAoMat = new THREE.MeshBasicMaterial({
+      map: radialAoTex,
+      transparent: true,
+      opacity: isDarkInit ? 0.4 : 0.56,
+      depthWrite: false,
+    });
+    const unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
+    unitPlaneGeo.rotateX(-Math.PI / 2);
+
+    const addRectAO = (cx, cz, w, d, rotY = 0) => {
+      const ao = new THREE.Mesh(unitPlaneGeo, rectAoMat);
+      ao.position.set(cx, 0.016, cz);
+      ao.scale.set(w + 0.52, 1, d + 0.52);
+      ao.rotation.y = rotY;
+      ao.renderOrder = 1;
+      ao.frustumCulled = false;
+      scene.add(ao);
+    };
+
+    // 1. 360° ATMOSPHERIC SKY DOME
     const skyMat = new THREE.MeshBasicMaterial({
       map: createSkyDomeTexture(isDarkInit),
       side: THREE.BackSide,
       depthWrite: false,
+      fog: false,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(175, 36, 24), skyMat);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(180, 40, 26), skyMat);
     skyDome.frustumCulled = false;
     scene.add(skyDome);
 
-    // 2. WARM COZY LIGHTING
+    // 2. ARCHITECTURAL WARM LIGHTING RIG
     const hemiLight = new THREE.HemisphereLight(
-      isDarkInit ? 0x51607a : 0xfff3e0,
-      isDarkInit ? 0x1a2030 : 0x9b866d,
-      isDarkInit ? 0.36 : 0.48
+      isDarkInit ? 0x5c7094 : 0xfff5e6,
+      isDarkInit ? 0x161d2c : 0x9c8469,
+      isDarkInit ? 0.42 : 0.54
     );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(isDarkInit ? 0x8fb3e8 : 0xffdfba, isDarkInit ? 0.36 : 0.86);
-    sunLight.position.set(16, 26, 32);
+    const sunLight = new THREE.DirectionalLight(isDarkInit ? 0x8fb5eb : 0xffe0b8, isDarkInit ? 0.4 : 1.05);
+    sunLight.position.set(16, 28, 34);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.width = 2048;
     sunLight.shadow.mapSize.height = 2048;
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 110;
+    sunLight.shadow.camera.far = 115;
     sunLight.shadow.camera.left = -28;
     sunLight.shadow.camera.right = 28;
     sunLight.shadow.camera.top = 24;
     sunLight.shadow.camera.bottom = -24;
-    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.bias = -0.00025;
+    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.radius = 2.5;
     scene.add(sunLight);
 
+    // Subtle cool sky fill light from opposite side for soft three-point architectural modeling
+    const fillLight = new THREE.DirectionalLight(isDarkInit ? 0x3b4d70 : 0xcce3ff, isDarkInit ? 0.16 : 0.24);
+    fillLight.position.set(-22, 18, -24);
+    scene.add(fillLight);
+
+    // Warm interior pendant pool lights
     const warmLamps = [
-      [-11, 4.3, 3.0],
-      [2, 4.3, 3.0],
-      [-7, 4.3, -7.5],
-      [11, 4.3, 7.5],
+      [-12, 4.15, 3.0],
+      [1, 4.15, 3.0],
+      [-7, 4.15, -7.8],
+      [13, 4.15, -7.5],
+      [11, 4.15, 9.0],
     ].map(([lx, ly, lz]) => {
-      const pl = new THREE.PointLight(0xffcf96, isDarkInit ? 1.55 : 0.52, 30, 1.6);
+      const pl = new THREE.PointLight(0xffcf94, isDarkInit ? 1.85 : 0.48, 28, 1.55);
       pl.position.set(lx, ly, lz);
       scene.add(pl);
       return pl;
     });
 
-    // 3. SQUARE OUTER CAMPUS COURTYARD (92m x 92m square base!)
+    // 3. SQUARE OUTER CAMPUS COURTYARD (92m x 92m with realistic lawn texture & pathways!)
     const campusLawnMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x12261c : 0x628f5e,
-      roughness: 0.96,
+      map: createCampusLawnTexture(isDarkInit, maxAniso),
+      roughness: 0.94,
     });
     const squareCampus = new THREE.Mesh(new THREE.BoxGeometry(92, 0.7, 92), campusLawnMat);
     squareCampus.position.set(0, -0.39, 0);
@@ -704,7 +788,7 @@ export default function SeatMap3D({
     scene.add(squareCampus);
 
     const borderMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x2b3648 : 0xb8b2a6,
+      color: isDarkInit ? 0x263042 : 0xb5aea2,
       roughness: 0.88,
     });
     [
@@ -719,64 +803,94 @@ export default function SeatMap3D({
     });
 
     const terraceMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x283244 : 0xcbc2b3,
-      roughness: 0.9,
+      color: isDarkInit ? 0x252f42 : 0xd0c7b8,
+      roughness: 0.86,
     });
     const terrace = new THREE.Mesh(new THREE.BoxGeometry(46, 0.12, 34), terraceMat);
     terrace.position.set(0, -0.07, 0);
     terrace.receiveShadow = true;
     scene.add(terrace);
 
-    // Outdoor trees & distant campus skyline outside CỬA SỔ (+Z)
+    // Stone entrance walkway outside CỬA RA VÀO (+Z)
+    const walkway = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.05, 16), terraceMat);
+    walkway.position.set(16.2, -0.03, 24.5);
+    walkway.receiveShadow = true;
+    scene.add(walkway);
+
+    // Lush multi-canopy outdoor campus trees & architectural buildings outside CỬA SỔ
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x52341e, roughness: 0.92 });
-    const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x2a5f46, roughness: 0.88 });
-    const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x3b7d5d, roughness: 0.88 });
+    const leafMat1 = new THREE.MeshStandardMaterial({
+      color: 0x2b6247,
+      roughness: 0.82,
+      side: THREE.DoubleSide,
+    });
+    const leafMat2 = new THREE.MeshStandardMaterial({
+      color: 0x41825e,
+      roughness: 0.8,
+      side: THREE.DoubleSide,
+    });
+    const outdoorLeaf1 = new THREE.MeshStandardMaterial({ color: 0x2c6345, roughness: 0.9 });
+    const outdoorLeaf2 = new THREE.MeshStandardMaterial({ color: 0x438057, roughness: 0.88 });
     [
-      [-20, 22.5], [-12.5, 24.5], [-5.2, 22.0], [1.8, 24.8], [9.0, 22.8], [18.5, 23.5],
+      [-20.5, 22.5], [-12.5, 24.5], [-5.2, 22.2], [1.8, 25.0], [9.2, 22.8], [21.5, 23.5],
       [-29, 11], [-29, -11], [29, 10], [29, -12], [-16, -24], [11, -24],
     ].forEach(([tx, tz], idx) => {
       const tg = new THREE.Group();
-      const h = 2.6 + (idx % 3) * 0.5;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.26, h, 8), trunkMat);
+      const h = 2.7 + (idx % 3) * 0.55;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.27, h, 8), trunkMat);
       trunk.position.y = h / 2;
       trunk.castShadow = true;
-      const c1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5 + (idx % 2) * 0.35, 1), idx % 2 === 0 ? leafMat1 : leafMat2);
-      c1.position.set(0, h + 1.0, 0);
+      const c1 = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(1.55 + (idx % 2) * 0.35, 2),
+        idx % 2 === 0 ? outdoorLeaf1 : outdoorLeaf2
+      );
+      c1.position.set(0, h + 1.05, 0);
+      c1.scale.set(1.12, 0.88, 1.05);
       c1.castShadow = true;
-      const c2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.05, 1), leafMat2);
-      c2.position.set(0.68, h + 0.52, 0.42);
-      tg.add(trunk, c1, c2);
+      const c2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 2), outdoorLeaf2);
+      c2.position.set(0.76, h + 0.55, 0.45);
+      c2.scale.set(1.05, 0.85, 1.0);
+      const c3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 2), outdoorLeaf1);
+      c3.position.set(-0.68, h + 0.65, -0.35);
+      tg.add(trunk, c1, c2, c3);
       tg.position.set(tx, 0, tz);
       scene.add(tg);
     });
 
-    const buildingMat = new THREE.MeshStandardMaterial({ color: isDarkInit ? 0x1b2434 : 0xd9d2c5, roughness: 0.88 });
+    const buildingMat = new THREE.MeshStandardMaterial({ color: isDarkInit ? 0x1a2333 : 0xdad3c6, roughness: 0.86 });
     const buildingWinMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0xfde68a : 0x7ab8dc,
+      color: isDarkInit ? 0xfde68a : 0x7cb6d9,
       emissive: isDarkInit ? 0xd97706 : 0x000000,
-      emissiveIntensity: isDarkInit ? 0.5 : 0,
-      roughness: 0.35,
+      emissiveIntensity: isDarkInit ? 0.55 : 0,
+      roughness: 0.3,
+      metalness: 0.25,
     });
     [
-      { x: -22, z: 39, w: 13, h: 9.5, d: 5 },
-      { x: -2, z: 40, w: 15, h: 11.8, d: 5 },
-      { x: 20, z: 39, w: 12, h: 8.6, d: 5 },
+      { x: -22, z: 39.5, w: 13.5, h: 10.2, d: 5.2 },
+      { x: -2, z: 40.5, w: 15.5, h: 12.6, d: 5.4 },
+      { x: 20, z: 39.5, w: 12.5, h: 9.0, d: 5.2 },
     ].forEach((b) => {
       const bm = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), buildingMat);
       bm.position.set(b.x, b.h / 2, b.z);
-      scene.add(bm);
+      const roofCap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.3, 0.35, b.d + 0.3), borderMat);
+      roofCap.position.set(b.x, b.h + 0.16, b.z);
+      scene.add(bm, roofCap);
       for (let wy = 2.0; wy < b.h - 0.9; wy += 1.75) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(b.w - 1.6, 0.6, 0.12), buildingWinMat);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(b.w - 1.6, 0.64, 0.12), buildingWinMat);
         strip.position.set(b.x, wy, b.z - b.d / 2 - 0.03);
         scene.add(strip);
       }
     });
 
-    // 4. INTERIOR WARM TILED FLOOR (40m x 28m)
+    // 4. INTERIOR HONED LIMESTONE / TERRAZZO TILED FLOOR (with bump + roughness + anisotropy!)
+    const floorTexSet = createTiledFloorTextures(isDarkInit, maxAniso);
     const floorMat = new THREE.MeshStandardMaterial({
-      map: createTiledFloorTexture(isDarkInit),
-      roughness: 0.88,
-      metalness: 0.02,
+      map: floorTexSet.map,
+      bumpMap: floorTexSet.bumpMap,
+      bumpScale: 0.008,
+      roughnessMap: floorTexSet.roughnessMap,
+      roughness: 0.85,
+      metalness: 0.03,
     });
     const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(40.2, 28.2), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
@@ -784,6 +898,7 @@ export default function SeatMap3D({
     floorMesh.frustumCulled = false;
     scene.add(floorMesh);
 
+    // Subtle zone floor inlays (clean architectural carpet/zone tint)
     const zonePads = {};
     const zoneSpecs = [
       { key: 'PTIT_PC', x: -14.8, z: -8.4, w: 6.9, d: 9.8, light: 0xcbe0f0, dark: 0x172540 },
@@ -794,48 +909,79 @@ export default function SeatMap3D({
     zoneSpecs.forEach((zs) => {
       const mat = new THREE.MeshStandardMaterial({
         color: isDarkInit ? zs.dark : zs.light,
-        roughness: 0.95,
+        roughness: 0.92,
         transparent: true,
-        opacity: 0.52,
+        opacity: isDarkInit ? 0.44 : 0.42,
       });
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(zs.w, 0.015, zs.d), mat);
-      pad.position.set(zs.x, 0.008, zs.z);
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(zs.w, 0.012, zs.d), mat);
+      pad.position.set(zs.x, 0.006, zs.z);
       pad.receiveShadow = true;
       pad.frustumCulled = false;
       scene.add(pad);
       zonePads[zs.key] = { mat, light: zs.light, dark: zs.dark };
     });
 
-    // 5. SHARED ARCHITECTURAL MATERIALS
+    // Warm golden sunlight shafts cast through panoramic CỬA SỔ onto floor (Light Mode only)
+    const sunbeamMat = new THREE.MeshBasicMaterial({
+      map: createSunbeamFloorTexture(),
+      transparent: true,
+      opacity: isDarkInit ? 0 : 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const sunbeamFloor = new THREE.Mesh(new THREE.PlaneGeometry(24.6, 7.6), sunbeamMat);
+    sunbeamFloor.rotation.x = -Math.PI / 2;
+    sunbeamFloor.position.set(-5.9, 0.022, 10.1);
+    sunbeamFloor.renderOrder = 2;
+    sunbeamFloor.frustumCulled = false;
+    scene.add(sunbeamFloor);
+
+    // 5. SHARED ARCHITECTURAL PBR MATERIALS
     const wallMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x1f2736 : 0xdad1c3,
+      map: createPlasterWallTexture(isDarkInit, maxAniso),
       roughness: 0.9,
       metalness: 0.02,
     });
     const wallCapMat = new THREE.MeshStandardMaterial({
       color: isDarkInit ? 0x101622 : 0x3b3834,
-      roughness: 0.72,
+      roughness: 0.65,
     });
-    const woodTex = createWoodTexture(false);
-    const darkWoodTex = createWoodTexture(true);
-    const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72, metalness: 0.03 });
-    const darkWoodMat = new THREE.MeshStandardMaterial({ map: darkWoodTex, roughness: 0.76, metalness: 0.03 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x272c35, metalness: 0.65, roughness: 0.36 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xc5cdd6, metalness: 0.82, roughness: 0.24 });
-    const shellMat = new THREE.MeshStandardMaterial({ color: 0x2d333d, roughness: 0.6, metalness: 0.2 });
-    const quartzMat = new THREE.MeshStandardMaterial({ color: 0xede7dd, roughness: 0.45, metalness: 0.04 });
-    const outletMat = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.5, metalness: 0.25 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xb08a52, metalness: 0.7, roughness: 0.32 });
-    // Màn chắn KÍN ĐẶC 100% KHÔNG NHÌN XUYÊN cho khu bàn đôi!
+    const woodTexSet = createWoodTextures(false, maxAniso);
+    const darkWoodTexSet = createWoodTextures(true, maxAniso);
+    const woodMat = new THREE.MeshStandardMaterial({
+      map: woodTexSet.map,
+      bumpMap: woodTexSet.bumpMap,
+      bumpScale: 0.008,
+      roughnessMap: woodTexSet.roughnessMap,
+      roughness: 0.68,
+      metalness: 0.03,
+    });
+    const darkWoodMat = new THREE.MeshStandardMaterial({
+      map: darkWoodTexSet.map,
+      bumpMap: darkWoodTexSet.bumpMap,
+      bumpScale: 0.009,
+      roughnessMap: darkWoodTexSet.roughnessMap,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x252b34, metalness: 0.7, roughness: 0.34 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d7e0, metalness: 0.88, roughness: 0.2 });
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0x2a303a, roughness: 0.56, metalness: 0.22 });
+    const quartzMat = new THREE.MeshStandardMaterial({ color: 0xefe9df, roughness: 0.36, metalness: 0.04 });
+    const outletMat = new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.48, metalness: 0.28 });
+    const outletLedMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xb99156, metalness: 0.78, roughness: 0.28 });
+
+    // Màn chắn KÍN ĐẶC 100% KHÔNG NHÌN XUYÊN với họa tiết nỉ tiêu âm kiến trúc!
     const opaqueDividerMat = new THREE.MeshStandardMaterial({
-      color: 0x333a45,
-      roughness: 0.88,
-      metalness: 0.05,
+      map: createAcousticPanelTexture(maxAniso),
+      roughness: 0.9,
+      metalness: 0.04,
       transparent: false,
       opacity: 1.0,
     });
 
-    // 6. PERIMETER WALLS (40m x 28m)
+    // 6. PERIMETER WALLS (40m x 28m) + ARCHITECTURAL DETAILS
     const wallH = 4.2;
     const addWall = (w, h, d, x, y, z, mat = wallMat) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -854,68 +1000,110 @@ export default function SeatMap3D({
     addWall(0.38, wallH, 28.38, 20.0, wallH / 2, 0);
     addWall(0.42, 0.12, 28.42, 20.0, wallH + 0.06, 0, wallCapMat);
 
+    // Rich walnut architectural wainscot + subtle brass top trim along interior walls
     addWall(39.6, 0.95, 0.05, 0, 0.475, -13.78, darkWoodMat);
+    addWall(39.6, 0.03, 0.07, 0, 0.96, -13.77, brassMat);
     addWall(0.05, 0.95, 27.6, -19.78, 0.475, 0, darkWoodMat);
+    addWall(0.07, 0.03, 27.6, -19.77, 0.96, 0, brassMat);
     addWall(0.05, 0.95, 27.6, 19.78, 0.475, 0, darkWoodMat);
+    addWall(0.07, 0.03, 27.6, 19.77, 0.96, 0, brassMat);
 
+    // Structural pilasters along back wall
     [-14, -5, 4, 13].forEach((px) => {
-      addWall(0.34, wallH, 0.22, px, wallH / 2, -13.76, wallMat);
+      addWall(0.36, wallH, 0.22, px, wallH / 2, -13.76, wallMat);
     });
 
-    // Front (+Z = +14.0) Wall:
+    // Architectural framed wall signage / library posters
+    const addFramedArt = (x, y, z, rotY, title, subtitle, accent) => {
+      const g = new THREE.Group();
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.32, 0.045), darkWoodMat);
+      const art = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.96, 1.18),
+        new THREE.MeshStandardMaterial({ map: createWallArtTexture(title, subtitle, accent), roughness: 0.48 })
+      );
+      art.position.z = 0.025;
+      g.add(frame, art);
+      g.position.set(x, y, z);
+      g.rotation.y = rotY;
+      scene.add(g);
+    };
+    addFramedArt(-9.5, 2.55, -13.76, 0, 'PTIT STUDY HUB', 'Không gian học tập yên tĩnh 24/7', '#c8102e');
+    addFramedArt(8.5, 2.55, -13.76, 0, 'QUIET ZONE', '100% vị trí trang bị ổ cắm điện', '#0284c7');
+    addFramedArt(-19.75, 2.55, 4.4, Math.PI / 2, 'KHU TỰ HỌC', 'Giữ gìn không gian chung văn minh', '#059669');
+
+    // Front (+Z = +14.0) Wall + Panoramic CỬA SỔ
     addWall(1.7, wallH, 0.38, -19.15, wallH / 2, 14.0);
-    // Panoramic CỬA SỔ (X: -18.3 to +6.5 -> 24.8m!)
     addWall(24.8, 0.78, 0.38, -5.9, 0.39, 14.0);
+    addWall(24.8, 0.06, 0.46, -5.9, 0.8, 14.0, quartzMat); // Polished stone window sill
     addWall(24.8, 0.42, 0.38, -5.9, wallH - 0.21, 14.0);
     addWall(24.8, 0.12, 0.42, -5.9, wallH + 0.06, 14.0, wallCapMat);
 
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: 0xdbeafe,
       transparent: true,
-      opacity: 0.14,
-      roughness: 0.05,
-      metalness: 0.08,
+      opacity: 0.16,
+      roughness: 0.04,
+      metalness: 0.1,
+      reflectivity: 0.7,
     });
-    const glassPane = new THREE.Mesh(new THREE.BoxGeometry(24.6, 3.0, 0.04), glassMat);
-    glassPane.position.set(-5.9, 2.28, 14.0);
+    const glassPane = new THREE.Mesh(new THREE.BoxGeometry(24.6, 2.98, 0.04), glassMat);
+    glassPane.position.set(-5.9, 2.3, 14.0);
     glassPane.frustumCulled = false;
     scene.add(glassPane);
 
+    // Architectural dark aluminum mullions + horizontal transom bar
     for (let mx = -18.25; mx <= 6.55; mx += 3.1) {
-      addWall(0.09, 3.02, 0.2, mx, 2.28, 14.0, steelMat);
+      addWall(0.09, 3.0, 0.22, mx, 2.3, 14.0, steelMat);
     }
+    addWall(24.6, 0.06, 0.18, -5.9, 3.25, 14.0, steelMat);
 
-    // Wall behind Receptionist (X: +6.5 to +14.2) — ngay cạnh Khu ghế cửa sổ
+    // Wall behind Receptionist + CỬA RA VÀO (X: +14.2..+18.2)
     addWall(7.7, wallH, 0.38, 10.35, wallH / 2, 14.0);
     addWall(7.74, 0.12, 0.42, 10.35, wallH + 0.06, 14.0, wallCapMat);
-    // CỬA RA VÀO (X: +14.2 to +18.2, rộng 4.0m nằm ngay cạnh Receptionist ở góc dưới bên phải)
     addWall(4.0, 0.95, 0.38, 16.2, wallH - 0.475, 14.0);
     addWall(4.04, 0.12, 0.42, 16.2, wallH + 0.06, 14.0, wallCapMat);
-    // Corner wall (X: +18.2 to +20.0)
     addWall(1.8, wallH, 0.38, 19.1, wallH / 2, 14.0);
     addWall(1.84, 0.12, 0.42, 19.1, wallH + 0.06, 14.0, wallCapMat);
 
+    // Aluminum doorway frame
+    addWall(0.1, 3.25, 0.42, 14.22, 1.625, 14.0, steelMat);
+    addWall(0.1, 3.25, 0.42, 18.18, 1.625, 14.0, steelMat);
+    addWall(4.04, 0.1, 0.42, 16.2, 3.25, 14.0, steelMat);
+
     const welcomeMat = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.02, 1.3),
+      new THREE.BoxGeometry(3.4, 0.018, 1.3),
       new THREE.MeshStandardMaterial({ color: 0x9f1239, roughness: 0.94 })
     );
-    welcomeMat.position.set(16.2, 0.012, 13.25);
+    welcomeMat.position.set(16.2, 0.011, 13.25);
+    welcomeMat.receiveShadow = true;
     scene.add(welcomeMat);
 
-    const door1 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.05, 0.05), glassMat);
-    door1.position.set(14.7, 1.53, 14.62);
-    door1.rotation.y = 0.55;
-    scene.add(door1);
-    const door2 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.05, 0.05), glassMat);
-    door2.position.set(17.7, 1.53, 14.62);
-    door2.rotation.y = -0.55;
-    scene.add(door2);
+    // Framed double glass entrance doors with stainless pull handles
+    const buildGlassDoor = (x, rotY, handleSide) => {
+      const dg = new THREE.Group();
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(1.62, 3.05, 0.045), glassMat);
+      pane.position.y = 1.53;
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.08, 0.06), steelMat);
+      topBar.position.y = 3.04;
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.14, 0.06), steelMat);
+      botBar.position.y = 0.07;
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.65, 10), chromeMat);
+      handle.position.set(handleSide * 0.64, 1.15, 0.06);
+      const handleBack = handle.clone();
+      handleBack.position.z = -0.06;
+      dg.add(pane, topBar, botBar, handle, handleBack);
+      dg.position.set(x, 0, 14.62);
+      dg.rotation.y = rotY;
+      scene.add(dg);
+    };
+    buildGlassDoor(14.7, 0.55, 1);
+    buildGlassDoor(17.7, -0.55, -1);
 
-    // Ceiling slab + warm beams + LED lights (CHỈ hiện khi vào trong phòng Seat/FPS để không nhìn thủng lên trời!)
+    // Ceiling slab + acoustic walnut beams + suspended linear architectural pendant lights
     const ceilingGroup = new THREE.Group();
     ceilingGroup.visible = false;
     const ceilingSlabMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x161d2b : 0xded5c7,
+      color: isDarkInit ? 0x141b28 : 0xe0d8ca,
       roughness: 0.92,
       side: THREE.DoubleSide,
     });
@@ -925,49 +1113,65 @@ export default function SeatMap3D({
     ceilingSlab.frustumCulled = false;
     ceilingGroup.add(ceilingSlab);
 
-    const warmLedMat = new THREE.MeshBasicMaterial({ color: 0xffe8c2 });
-    for (let cx = -15; cx <= 15; cx += 7.5) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 27.4), darkWoodMat);
-      beam.position.set(cx, 4.65, 0);
+    const warmLedMat = new THREE.MeshBasicMaterial({ color: 0xffebc7 });
+    for (let cx = -15; cx <= 15; cx += 5.0) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 27.6), darkWoodMat);
+      beam.position.set(cx, 4.64, 0);
       ceilingGroup.add(beam);
     }
+    const rodGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.58, 6);
     for (let lx = -14; lx <= 14; lx += 7) {
-      [-6.5, 2.5, 10.5].forEach((lz) => {
-        const housing = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.07, 0.18), steelMat);
-        housing.position.set(lx, 4.35, lz);
-        const strip = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.12), warmLedMat);
+      [-7.2, 2.2, 10.2].forEach((lz) => {
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.075, 0.16), steelMat);
+        housing.position.set(lx, 4.18, lz);
+        const strip = new THREE.Mesh(new THREE.PlaneGeometry(3.04, 0.12), warmLedMat);
         strip.rotation.x = Math.PI / 2;
-        strip.position.set(lx, 4.31, lz);
-        ceilingGroup.add(housing, strip);
+        strip.position.set(lx, 4.14, lz);
+        const rod1 = new THREE.Mesh(rodGeo, chromeMat);
+        rod1.position.set(lx - 1.25, 4.48, lz);
+        const rod2 = new THREE.Mesh(rodGeo, chromeMat);
+        rod2.position.set(lx + 1.25, 4.48, lz);
+        ceilingGroup.add(housing, strip, rod1, rod2);
       });
     }
     scene.add(ceilingGroup);
 
-    // 7. FURNITURE + COLLIDERS
-    const monitorScreenMat = new THREE.MeshStandardMaterial({
-      map: createMonitorScreenTexture(),
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.16,
-      roughness: 0.22,
-    });
-    const bezelMat = new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.35, metalness: 0.3 });
+    // 7. FURNITURE + CONTACT AO + COLLIDERS
+    const screenMats = [0, 1, 2].map(
+      (v) =>
+        new THREE.MeshStandardMaterial({
+          map: createMonitorScreenTexture(v),
+          emissive: v === 1 ? 0x38bdf8 : 0x0ea5e9,
+          emissiveIntensity: 0.22,
+          roughness: 0.18,
+        })
+    );
+    const bezelMat = new THREE.MeshStandardMaterial({ color: 0x10141c, roughness: 0.32, metalness: 0.35 });
+    const deskMatPad = new THREE.MeshStandardMaterial({ color: 0x1f2530, roughness: 0.88 });
 
+    let monitorCounter = 0;
     const addMonitor = (x, y, z, rotY = 0, parent = scene) => {
       const g = new THREE.Group();
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.014, 0.14), steelMat);
-      foot.position.y = 0.007;
-      const neck = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.18, 0.035), steelMat);
-      neck.position.set(0, 0.1, -0.02);
-      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.022), bezelMat);
-      bezel.position.y = 0.28;
+      const matPad = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.004, 0.28), deskMatPad);
+      matPad.position.set(0.03, 0.002, 0.14);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.012, 0.14), steelMat);
+      foot.position.y = 0.008;
+      const neck = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.19, 0.03), steelMat);
+      neck.position.set(0, 0.105, -0.02);
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.305, 0.02), bezelMat);
+      bezel.position.y = 0.285;
       bezel.castShadow = true;
-      const display = new THREE.Mesh(new THREE.PlaneGeometry(0.47, 0.27), monitorScreenMat);
-      display.position.set(0, 0.28, 0.013);
+      const display = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.485, 0.28),
+        screenMats[monitorCounter % screenMats.length]
+      );
+      monitorCounter += 1;
+      display.position.set(0, 0.285, 0.012);
       const kb = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.014, 0.12), bezelMat);
-      kb.position.set(0, 0.007, 0.17);
+      kb.position.set(-0.02, 0.01, 0.17);
       const mouse = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.018, 0.09), bezelMat);
-      mouse.position.set(0.23, 0.009, 0.17);
-      g.add(foot, neck, bezel, display, kb, mouse);
+      mouse.position.set(0.22, 0.012, 0.17);
+      g.add(matPad, foot, neck, bezel, display, kb, mouse);
       g.position.set(x, y, z);
       g.rotation.y = rotY;
       parent.add(g);
@@ -975,26 +1179,34 @@ export default function SeatMap3D({
 
     const addWarmLamp = (x, y, z) => {
       const lg = new THREE.Group();
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 12), brassMat);
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.38, 8), steelMat);
-      stem.position.y = 0.19;
-      const shade = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.12, 14), steelMat);
-      shade.position.y = 0.38;
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), warmLedMat);
-      bulb.position.y = 0.33;
-      lg.add(base, stem, shade, bulb);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.082, 0.02, 14), brassMat);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.39, 8), steelMat);
+      stem.position.y = 0.195;
+      const shade = new THREE.Mesh(new THREE.ConeGeometry(0.098, 0.125, 16), steelMat);
+      shade.position.y = 0.39;
+      const brassCap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.03, 10), brassMat);
+      brassCap.position.y = 0.45;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), warmLedMat);
+      bulb.position.y = 0.34;
+      lg.add(base, stem, shade, brassCap, bulb);
       lg.position.set(x, y, z);
       scene.add(lg);
     };
 
+    const outletGeo = new THREE.BoxGeometry(0.16, 0.024, 0.062);
+    const outletLedGeo = new THREE.BoxGeometry(0.014, 0.006, 0.014);
     const addOutlet = (x, y, z, rotY = 0) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.024, 0.06), outletMat);
-      m.position.set(x, y, z);
-      m.rotation.y = rotY;
-      scene.add(m);
+      const g = new THREE.Group();
+      const box = new THREE.Mesh(outletGeo, outletMat);
+      const led = new THREE.Mesh(outletLedGeo, outletLedMat);
+      led.position.set(0.055, 0.013, 0);
+      g.add(box, led);
+      g.position.set(x, y, z);
+      g.rotation.y = rotY;
+      scene.add(g);
     };
 
-    // 7A. PTIT PC (24 ghế — 3 bàn dài liền bo tròn 4 góc + 24 PC + ổ điện)
+    // 7A. PTIT PC (24 ghế — 3 bàn dài + 24 PC + ổ điện + Contact AO)
     const ptitTableGeo = createRoundedRectExtrude(5.9, 0.96, 0.18, 0.06, 0.012);
     const ptitTableZs = [-11.6, -8.4, -5.2];
     const ptitColXs = [-16.9, -15.5, -14.1, -12.7];
@@ -1005,6 +1217,7 @@ export default function SeatMap3D({
       top.receiveShadow = true;
       top.frustumCulled = false;
       scene.add(top);
+      addRectAO(-14.8, tz, 5.9, 0.96);
       addCollider(-14.8, tz, 5.9, 0.96);
 
       [-2.65, 0, 2.65].forEach((ox) => {
@@ -1029,7 +1242,7 @@ export default function SeatMap3D({
       });
     });
 
-    // 7B. KHU BÀN ĐÔI 12 CHỖ (6 cặp đối nhau) — MÀN CHẮN KÍN ĐẶC KHÔNG NHÌN XUYÊN ĐƯỢC!
+    // 7B. KHU BÀN ĐÔI 12 CHỖ (6 cặp đối nhau) — VÁCH NGĂN TIÊU ÂM KÍN ĐẶC 100%!
     const podDeskGeo = createRoundedRectExtrude(1.12, 1.56, 0.18, 0.06, 0.012);
     [-7.8, -4.4, -1.0, 2.4, 5.8, 9.2].forEach((px) => {
       const desk = new THREE.Mesh(podDeskGeo, woodMat);
@@ -1038,6 +1251,7 @@ export default function SeatMap3D({
       desk.receiveShadow = true;
       desk.frustumCulled = false;
       scene.add(desk);
+      addRectAO(px, -11.3, 1.12, 1.56);
       addCollider(px, -11.3, 1.12, 1.56);
 
       [-0.64, 0.64].forEach((oz) => {
@@ -1046,12 +1260,12 @@ export default function SeatMap3D({
         scene.add(leg);
       });
 
-      // Vách ngăn ĐỤC 100% (không xuyên thấu) + viền khung gỗ óc chó phía trên & hai đầu!
+      // Vách ngăn ĐỤC 100% (không xuyên thấu) + viền gỗ óc chó + nẹp đồng tinh tế
       const solidPanel = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.62, 1.48), opaqueDividerMat);
       solidPanel.position.set(px, 1.08, -11.3);
       solidPanel.castShadow = true;
       solidPanel.receiveShadow = true;
-      const topTrim = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.035, 1.5), darkWoodMat);
+      const topTrim = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.036, 1.5), darkWoodMat);
       topTrim.position.set(px, 1.4, -11.3);
       scene.add(solidPanel, topTrim);
 
@@ -1061,19 +1275,33 @@ export default function SeatMap3D({
       addOutlet(px + 0.16, 0.78, -11.3, Math.PI / 2);
     });
 
-    // 7C. 6 KỆ SÁCH RỘNG XOAY NGANG 90 ĐỘ (2 cột x 3 hàng song song dãy bàn) + AABB COLLIDERS
+    // 7C. 6 KỆ SÁCH RỘNG XOAY NGANG 90° — TOÀN BỘ ~2,000 QUYỂN SÁCH RENDER TRONG 1 DRAW CALL (InstancedMesh)!
+    const allBookInstances = [];
     BOOKSHELF_POSITIONS.forEach(({ x, z }, idx) => {
-      const shelf = buildDetailedBookshelf(idx, { darkWoodMat, woodMat, length: BOOKSHELF_LENGTH });
+      const shelf = buildDetailedBookshelf(idx, {
+        darkWoodMat,
+        woodMat,
+        brassMat,
+        length: BOOKSHELF_LENGTH,
+        worldPos: { x, z },
+        rotationY: Math.PI / 2,
+        bookInstancesOut: allBookInstances,
+      });
       shelf.position.set(x, 0, z);
       shelf.rotation.y = Math.PI / 2;
       scene.add(shelf);
+      addRectAO(x, z, BOOKSHELF_LENGTH, 0.8);
       addCollider(x, z, BOOKSHELF_LENGTH + 0.12, 0.78);
     });
+    if (allBookInstances.length > 0) {
+      const instancedBooks = createInstancedBooksMesh(allBookInstances);
+      scene.add(instancedBooks);
+    }
 
-    // 7D. KHU GHẾ ĐƠN (96 GHẾ) -> 3 DÃY BÀN ĐÔI TÁCH TRÁI - PHẢI (chừa lối đi dọc 2.20m ở chính giữa!)
+    // 7D. KHU GHẾ ĐƠN (96 GHẾ) -> 3 DÃY BÀN ĐÔI TÁCH TRÁI - PHẢI (lối đi dọc 2.20m chính giữa!)
     const splitRoundedTableGeo = createRoundedRectExtrude(10.2, 1.04, 0.34, 0.062, 0.014);
-    const longLegGeo = new THREE.BoxGeometry(0.065, 0.72, 0.065);
-    const longCrossGeo = new THREE.BoxGeometry(0.05, 0.05, 0.78);
+    const longLegGeo = new THREE.BoxGeometry(0.062, 0.72, 0.062);
+    const longCrossGeo = new THREE.BoxGeometry(0.048, 0.048, 0.78);
     const halfLegOffsets = [-4.4, -1.47, 1.47, 4.4];
 
     SINGLE_BANK_ZS.forEach((tz) => {
@@ -1082,11 +1310,11 @@ export default function SeatMap3D({
         top.position.set(half.x, 0.74, tz);
         top.castShadow = true;
         top.receiveShadow = true;
-        top.frustumCulled = false; // Không bao giờ biến mất khi đi sát mép bàn!
+        top.frustumCulled = false;
         scene.add(top);
+        addRectAO(half.x, tz, half.width, 1.04);
         addCollider(half.x, tz, half.width, 1.04);
 
-        // Chân bàn thép dọc theo mỗi cụm bàn 10.2m
         halfLegOffsets.forEach((ox) => {
           const lx = half.x + ox;
           const l1 = new THREE.Mesh(longLegGeo, steelMat);
@@ -1098,14 +1326,13 @@ export default function SeatMap3D({
           scene.add(l1, l2, bar);
         });
 
-        // 8 cụm ổ cắm điện trên mỗi nửa bàn cho từng cặp ghế đối diện
         half.cols.forEach((sx) => {
           addOutlet(sx, 0.78, tz, 0);
         });
       });
     });
 
-    // 7E. KHU ĐỐI DIỆN CỬA SỔ — Bàn dài liền bo góc hướng Cửa Sổ + 16 ổ điện
+    // 7E. KHU ĐỐI DIỆN CỬA SỔ — Bàn dài liền bo góc + 16 ổ điện + Contact AO
     const winDeskGeo = createRoundedRectExtrude(23.2, 0.72, 0.22, 0.06, 0.012);
     const winDesk = new THREE.Mesh(winDeskGeo, woodMat);
     winDesk.position.set(-5.9, 0.74, 13.18);
@@ -1113,6 +1340,7 @@ export default function SeatMap3D({
     winDesk.receiveShadow = true;
     winDesk.frustumCulled = false;
     scene.add(winDesk);
+    addRectAO(-5.9, 13.18, 23.2, 0.76);
     addCollider(-5.9, 13.18, 23.2, 0.76);
 
     for (let wx = -16.8; wx <= 5.2; wx += 3.65) {
@@ -1124,14 +1352,15 @@ export default function SeatMap3D({
       addOutlet(-16.5 + i * 1.41, 0.78, 13.42, 0);
     }
 
-    // 7F. TRUNG TÂM THÔNG TIN (Top-Right) — KÉO RỘNG 7.6M & XOAY 180 ĐỘ (Math.PI) HƯỚNG MẶT CHÍNH DIỆN VỀ RECEPTIONIST (+Z)
+    // 7F. TRUNG TÂM THÔNG TIN (Top-Right, rộng 7.6m, xoay Math.PI hướng về Receptionist)
     const infoCenterGroup = new THREE.Group();
     infoCenterGroup.position.set(15.3, 0, -8.5);
-    infoCenterGroup.rotation.y = Math.PI; // Xoay 180° ngược hướng Receptionist để mặt chính diện quay thẳng về Receptionist!
+    infoCenterGroup.rotation.y = Math.PI;
 
     const infoFront = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.04, 0.66), quartzMat);
     infoFront.position.set(0, 0.52, -1.2);
     infoFront.castShadow = true;
+    infoFront.receiveShadow = true;
     infoFront.frustumCulled = false;
 
     const infoSide = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.04, 2.8), quartzMat);
@@ -1149,7 +1378,6 @@ export default function SeatMap3D({
 
     infoCenterGroup.add(infoFront, infoSide, infoTop1, infoTop2);
 
-    // Lam gỗ trang trí & dải đèn mặt chính diện dài 7.6m (hướng thẳng +Z về Receptionist)
     for (let ix = -3.55; ix <= 3.55; ix += 0.2) {
       const slat = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.035), darkWoodMat);
       slat.position.set(ix, 0.5, -1.54);
@@ -1159,19 +1387,20 @@ export default function SeatMap3D({
     infoGlow.position.set(0, 0.99, -1.55);
     infoCenterGroup.add(infoGlow);
 
-    // 2 màn hình máy tính nhân viên đặt cân đối trên quầy rộng 7.6m
     addMonitor(-1.45, 1.1, -1.12, 0, infoCenterGroup);
     addMonitor(1.45, 1.1, -1.12, 0, infoCenterGroup);
     scene.add(infoCenterGroup);
 
-    // AABB Colliders đồng bộ với cụm Trung tâm thông tin mở rộng (X: 11.42..19.18, Z: -9.95..-6.88)
+    addRectAO(15.3, -7.3, 7.75, 0.84);
+    addRectAO(18.77, -8.5, 0.84, 2.9);
     addCollider(15.3, -7.3, 7.75, 0.84);
     addCollider(18.77, -8.5, 0.84, 2.9);
 
-    // 7G. KHU RECEPTIONIST (Đặt sát bên phải Khu ghế cửa sổ CUA_SO và ngay bên trái Cửa ra vào) + 2 GHẾ NHÂN VIÊN
+    // 7G. KHU RECEPTIONIST + 2 GHẾ NHÂN VIÊN
     const recFront = new THREE.Mesh(new THREE.BoxGeometry(5.0, 1.04, 0.66), quartzMat);
     recFront.position.set(9.8, 0.52, 11.3);
     recFront.castShadow = true;
+    recFront.receiveShadow = true;
     recFront.frustumCulled = false;
     const recSide = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.04, 2.65), quartzMat);
     recSide.position.set(7.63, 0.52, 12.45);
@@ -1194,6 +1423,8 @@ export default function SeatMap3D({
     scene.add(recGlow);
     addMonitor(9.0, 1.1, 11.38, 0);
     addMonitor(10.7, 1.1, 11.38, 0);
+    addRectAO(9.8, 11.3, 5.15, 0.84);
+    addRectAO(7.63, 12.45, 0.84, 2.75);
     addCollider(9.8, 11.3, 5.15, 0.84);
     addCollider(7.63, 12.45, 0.84, 2.75);
 
@@ -1202,9 +1433,9 @@ export default function SeatMap3D({
     threeRef.current.sharedChairGeos = chairGeos;
 
     const leatherMat = new THREE.MeshStandardMaterial({
-      color: 0x2a2421,
-      roughness: 0.48,
-      metalness: 0.08,
+      color: 0x26201d,
+      roughness: 0.42,
+      metalness: 0.1,
     });
 
     const addStaffChair = (x, z, rotY, staffLabel) => {
@@ -1213,6 +1444,7 @@ export default function SeatMap3D({
         frameMat: steelMat,
         chromeMat,
         shellMat,
+        contactAoMat: radialAoMat,
         isExecutive: true,
       });
       chair.position.set(x, 0, z);
@@ -1230,10 +1462,10 @@ export default function SeatMap3D({
     addStaffChair(13.85, -8.75, 0, 'Ghế nhân viên Trung tâm thông tin (Không đặt chỗ)');
     addStaffChair(16.75, -8.75, 0, 'Ghế nhân viên Trung tâm thông tin (Không đặt chỗ)');
 
-    // 7H. 1 DÃY TỦ ĐỒ LIỀN MẠCH DUY NHẤT (16 NGĂN #01-#16, DÀI 12.8M) DỌC TƯỜNG BÊN PHẢI + 1 AABB COLLIDER DUY NHẤT
-    const lockerBodyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.45, roughness: 0.48 });
-    const lockerDoorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.42, roughness: 0.42 });
-    const lockerIntMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 });
+    // 7H. 1 DÃY TỦ ĐỒ LIỀN MẠCH (16 NGĂN #01-#16)
+    const lockerBodyMat = new THREE.MeshStandardMaterial({ color: 0x5c6b7e, metalness: 0.5, roughness: 0.44 });
+    const lockerDoorMat = new THREE.MeshStandardMaterial({ color: 0x90a1b5, metalness: 0.45, roughness: 0.38 });
+    const lockerIntMat = new THREE.MeshStandardMaterial({ color: 0x2d3848, roughness: 0.72 });
     const itemAccents = [0x991b1b, 0x1d4ed8, 0x047857, 0xb45309];
 
     for (let li = 0; li < LOCKER_BANK.count; li += 1) {
@@ -1255,10 +1487,11 @@ export default function SeatMap3D({
     }
     const lockerTotalZ = LOCKER_BANK.count * LOCKER_BANK.stepZ + 0.1;
     const lockerCenterZ = LOCKER_BANK.zStart + ((LOCKER_BANK.count - 1) * LOCKER_BANK.stepZ) / 2;
+    addRectAO(LOCKER_BANK.x - 0.1, lockerCenterZ, LOCKER_BANK.depth + 0.2, lockerTotalZ);
     addCollider(LOCKER_BANK.x, lockerCenterZ, LOCKER_BANK.depth + 0.14, lockerTotalZ);
 
-    // 7I. Chậu cây xanh
-    const potMat = new THREE.MeshStandardMaterial({ color: 0xc8c0b4, roughness: 0.62 });
+    // 7I. Chậu cây xanh lá cong kiến trúc + Contact AO
+    const potMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.52 });
     const soilMat = new THREE.MeshStandardMaterial({ color: 0x3b281a, roughness: 0.95 });
     [
       { x: -18.8, z: -12.8, s: 1.15 },
@@ -1267,14 +1500,28 @@ export default function SeatMap3D({
       { x: 18.95, z: 12.85, s: 0.95 },
       { x: 11.95, z: 11.3, s: 0.4, y: 1.1, noCollide: true },
     ].forEach((p) => {
-      const pl = buildBotanicalPlant({ potMat, soilMat, stemMat: trunkMat, leafMat1, leafMat2 });
+      const pl = buildBotanicalPlant({
+        potMat,
+        soilMat,
+        stemMat: trunkMat,
+        leafMat1,
+        leafMat2,
+        woodMat: p.noCollide ? null : darkWoodMat,
+      });
       pl.scale.setScalar(p.s);
       pl.position.set(p.x, p.y || 0, p.z);
       scene.add(pl);
-      if (!p.noCollide) addCollider(p.x, p.z, 0.62, 0.62);
+      if (!p.noCollide) {
+        const ao = new THREE.Mesh(unitPlaneGeo, radialAoMat);
+        ao.position.set(p.x, 0.015, p.z);
+        ao.scale.setScalar(0.95 * p.s);
+        scene.add(ao);
+        addCollider(p.x, p.z, 0.62, 0.62);
+      }
     });
 
     threeRef.current.staticColliders = colliders;
+    threeRef.current.allColliders = colliders.slice();
 
     // 8. FLOATING ZONE LABELS
     const labelGroup = new THREE.Group();
@@ -1314,21 +1561,29 @@ export default function SeatMap3D({
       borderMat,
       buildingMat,
       buildingWinMat,
+      sunbeamMat,
+      rectAoMat,
+      radialAoMat,
       hemiLight,
       sunLight,
+      fillLight,
       warmLamps,
       zonePads,
       steelMat,
       chromeMat,
       shellMat,
+      darkWoodMat,
+      screenMats,
+      hitboxMat: new THREE.MeshBasicMaterial({ visible: false }),
     };
 
     setSceneReadySeq((n) => n + 1);
 
-    // ---------------- POINTER & RAYCASTING ----------------
+    // ---------------- POINTER & THROTTLED HITBOX RAYCASTING ----------------
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downPos = { x: 0, y: 0 };
+    let pendingHover = null;
 
     const getPointerNDC = (clientX, clientY) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -1345,12 +1600,11 @@ export default function SeatMap3D({
       pointer.set(ndc.x, ndc.y);
       raycaster.setFromCamera(pointer, camera);
 
+      const t = threeRef.current;
       const targets = [];
-      threeRef.current.seatMeshes.forEach((entry) => {
-        if (entry.group.visible) targets.push(entry.group);
-      });
-      threeRef.current.lockers.forEach((lk) => targets.push(lk.group));
-      threeRef.current.staffChairs.forEach((sc) => targets.push(sc));
+      for (let i = 0; i < t.seatHitboxes.length; i += 1) targets.push(t.seatHitboxes[i]);
+      for (let i = 0; i < t.lockers.length; i += 1) targets.push(t.lockers[i].group);
+      for (let i = 0; i < t.staffChairs.length; i += 1) targets.push(t.staffChairs[i]);
 
       const hits = raycaster.intersectObjects(targets, true);
       for (const hit of hits) {
@@ -1400,8 +1654,9 @@ export default function SeatMap3D({
       const fps = threeRef.current.fpsState;
 
       if (cameraModeRef.current === 'fps_walk' && pointerLockedRef.current) {
-        fps.targetYaw -= (e.movementX || 0) * 0.0024;
-        fps.targetPitch = Math.max(-1.15, Math.min(1.15, fps.targetPitch - (e.movementY || 0) * 0.0022));
+        fps.targetYaw -= (e.movementX || 0) * 0.0022;
+        fps.targetPitch = Math.max(-1.15, Math.min(1.15, fps.targetPitch - (e.movementY || 0) * 0.002));
+        hoveredSeatCodeRef.current = null;
         setHoveredInfo(null);
         return;
       }
@@ -1411,42 +1666,15 @@ export default function SeatMap3D({
         const dy = e.clientY - fps.lastY;
         fps.lastX = e.clientX;
         fps.lastY = e.clientY;
-        fps.targetYaw += dx * 0.005;
-        fps.targetPitch = Math.max(-1.1, Math.min(1.1, fps.targetPitch + dy * 0.004));
+        fps.targetYaw += dx * 0.0048;
+        fps.targetPitch = Math.max(-1.1, Math.min(1.1, fps.targetPitch + dy * 0.0038));
+        hoveredSeatCodeRef.current = null;
         setHoveredInfo(null);
         return;
       }
 
-      const rect = renderer.domElement.getBoundingClientRect();
-      const inside =
-        e.clientX >= rect.left &&
-        e.clientX <= rect.right &&
-        e.clientY >= rect.top &&
-        e.clientY <= rect.bottom;
-      if (!inside) {
-        setHoveredInfo(null);
-        return;
-      }
-
-      const hit = pickUnderCursor(e.clientX, e.clientY);
-      if (hit.type === 'seat') {
-        const seat = seatsRef.current.find((s) => s.code === hit.seatCode);
-        setHoveredInfo(seat ? { type: 'seat', seat } : null);
-        setTooltipPos({ x: hit.ndc.localX, y: hit.ndc.localY });
-        renderer.domElement.style.cursor = 'pointer';
-      } else if (hit.type === 'locker') {
-        const lk = threeRef.current.lockers[hit.lockerIndex];
-        setHoveredInfo({ type: 'locker', number: hit.number, isOpen: Boolean(lk?.isOpen) });
-        setTooltipPos({ x: hit.ndc.localX, y: hit.ndc.localY });
-        renderer.domElement.style.cursor = 'pointer';
-      } else if (hit.type === 'staff') {
-        setHoveredInfo({ type: 'staff', label: hit.label });
-        setTooltipPos({ x: hit.ndc.localX, y: hit.ndc.localY });
-        renderer.domElement.style.cursor = 'not-allowed';
-      } else {
-        setHoveredInfo(null);
-        renderer.domElement.style.cursor = cameraModeRef.current === 'seat_view' ? 'grab' : 'default';
-      }
+      // Queue hover raycast to run cleanly inside RAF (zero pointermove stutter!)
+      pendingHover = { clientX: e.clientX, clientY: e.clientY };
     };
 
     const handlePointerUp = (e) => {
@@ -1484,8 +1712,7 @@ export default function SeatMap3D({
     const handleWheel = (e) => {
       e.preventDefault();
       if (cameraModeRef.current === 'seat_view' || cameraModeRef.current === 'fps_walk') {
-        camera.fov = Math.max(36, Math.min(82, camera.fov + e.deltaY * 0.03));
-        camera.updateProjectionMatrix();
+        threeRef.current.targetFov = Math.max(34, Math.min(84, threeRef.current.targetFov + e.deltaY * 0.028));
       }
     };
 
@@ -1506,40 +1733,92 @@ export default function SeatMap3D({
     });
     ro.observe(container);
 
-    // ---------------- 60FPS ANIMATION LOOP ----------------
+    // ---------------- SILKY 60-120FPS ANIMATION LOOP ----------------
     let animId = 0;
     let lastTime = performance.now();
     let crosshairTick = 0;
     const lookTargetTmp = new THREE.Vector3();
     const forwardTmp = new THREE.Vector3();
     const rightTmp = new THREE.Vector3();
-    const moveVec = new THREE.Vector3();
+    const wishDir = new THREE.Vector3();
+    const hideDummy = new THREE.Object3D();
 
     const animate = (nowMs) => {
       animId = requestAnimationFrame(animate);
-      const dt = Math.min(0.05, (nowMs - lastTime) / 1000);
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastTime) / 1000));
       lastTime = nowMs;
 
       const t = threeRef.current;
       const keys = t.keys;
       const mode = cameraModeRef.current;
 
-      // 1. Animate locker doors smoothly
+      // 0. Process queued hover pick once per frame (butter-smooth!)
+      if (pendingHover) {
+        const { clientX, clientY } = pendingHover;
+        pendingHover = null;
+        const rect = renderer.domElement.getBoundingClientRect();
+        const inside =
+          clientX >= rect.left &&
+          clientX <= rect.right &&
+          clientY >= rect.top &&
+          clientY <= rect.bottom;
+        if (!inside) {
+          hoveredSeatCodeRef.current = null;
+          setHoveredInfo(null);
+        } else {
+          const hit = pickUnderCursor(clientX, clientY);
+          if (hit.type === 'seat') {
+            hoveredSeatCodeRef.current = hit.seatCode;
+            const seat = seatsRef.current.find((s) => s.code === hit.seatCode);
+            setHoveredInfo(seat ? { type: 'seat', seat } : null);
+            setTooltipPos({ x: hit.ndc.localX, y: hit.ndc.localY });
+            renderer.domElement.style.cursor = 'pointer';
+          } else if (hit.type === 'locker') {
+            hoveredSeatCodeRef.current = null;
+            const lk = t.lockers[hit.lockerIndex];
+            setHoveredInfo({ type: 'locker', number: hit.number, isOpen: Boolean(lk?.isOpen) });
+            setTooltipPos({ x: hit.ndc.localX, y: hit.ndc.localY });
+            renderer.domElement.style.cursor = 'pointer';
+          } else if (hit.type === 'staff') {
+            hoveredSeatCodeRef.current = null;
+            setHoveredInfo({ type: 'staff', label: hit.label });
+            setTooltipPos({ x: hit.ndc.localX, y: hit.ndc.localY });
+            renderer.domElement.style.cursor = 'not-allowed';
+          } else {
+            hoveredSeatCodeRef.current = null;
+            setHoveredInfo(null);
+            renderer.domElement.style.cursor = mode === 'seat_view' ? 'grab' : 'default';
+          }
+        }
+      }
+
+      // 1. Framerate-independent locker door swing
+      const doorAlpha = dampFactor(11, dt);
       for (let i = 0; i < t.lockers.length; i += 1) {
         const lk = t.lockers[i];
-        if (Math.abs(lk.angle - lk.targetAngle) > 0.002) {
-          lk.angle += (lk.targetAngle - lk.angle) * Math.min(1, dt * 10);
+        if (Math.abs(lk.angle - lk.targetAngle) > 0.0015) {
+          lk.angle += (lk.targetAngle - lk.angle) * doorAlpha;
           lk.doorPivot.rotation.y = lk.angle;
         }
       }
 
-      // 2. Camera logic
+      // 2. Smooth FOV zoom easing
+      if (!t.transition && Math.abs(camera.fov - t.targetFov) > 0.05) {
+        camera.fov += (t.targetFov - camera.fov) * dampFactor(14, dt);
+        camera.updateProjectionMatrix();
+      }
+
+      // 3. Camera transitions & FPS physics (smooth acceleration/deceleration + gentle walk head-bob!)
       if (t.transition) {
         const elapsed = nowMs - t.transition.startTime;
         const progress = Math.min(1, elapsed / t.transition.duration);
         const eased = 1 - Math.pow(1 - progress, 3);
         camera.position.lerpVectors(t.transition.fromPos, t.transition.toPos, eased);
         controls.target.lerpVectors(t.transition.fromTarget, t.transition.toTarget, eased);
+        if (t.transition.fromFov !== t.transition.toFov) {
+          camera.fov = t.transition.fromFov + (t.transition.toFov - t.transition.fromFov) * eased;
+          camera.updateProjectionMatrix();
+        }
         camera.lookAt(controls.target);
 
         if (progress >= 1) {
@@ -1550,48 +1829,71 @@ export default function SeatMap3D({
       } else if (mode === 'fps_walk' || mode === 'seat_view') {
         const fps = t.fpsState;
 
-        const turnSpeed = 2.0 * dt;
+        const turnSpeed = 2.1 * dt;
         if (keys.has('ArrowLeft')) fps.targetYaw += turnSpeed;
         if (keys.has('ArrowRight')) fps.targetYaw -= turnSpeed;
-        if (keys.has('ArrowUp')) fps.targetPitch = Math.min(1.12, fps.targetPitch + turnSpeed * 0.65);
-        if (keys.has('ArrowDown')) fps.targetPitch = Math.max(-1.12, fps.targetPitch - turnSpeed * 0.65);
+        if (keys.has('ArrowUp')) fps.targetPitch = Math.min(1.12, fps.targetPitch + turnSpeed * 0.68);
+        if (keys.has('ArrowDown')) fps.targetPitch = Math.max(-1.12, fps.targetPitch - turnSpeed * 0.68);
 
-        fps.yaw += (fps.targetYaw - fps.yaw) * 0.36;
-        fps.pitch += (fps.targetPitch - fps.pitch) * 0.36;
+        const lookAlpha = dampFactor(24, dt);
+        fps.yaw += (fps.targetYaw - fps.yaw) * lookAlpha;
+        fps.pitch += (fps.targetPitch - fps.pitch) * lookAlpha;
 
-        // Di chuyển WASD CHỈ khi ở fps_walk VÀ không đang ngồi thử trong ghế!
-        if (mode === 'fps_walk' && !fps.seatedSeatCode) {
+        let bobY = 0;
+        let bobSide = 0;
+
+        if (fps.sitLerp) {
+          const p = Math.min(1, (nowMs - fps.sitLerp.startTime) / fps.sitLerp.duration);
+          const eased = 1 - Math.pow(1 - p, 3);
+          fps.pos.lerpVectors(fps.sitLerp.fromPos, fps.sitLerp.toPos, eased);
+          if (p >= 1) fps.sitLerp = null;
+        } else if (mode === 'fps_walk' && !fps.seatedSeatCode) {
           const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-          const speed = (sprint ? 6.5 : 3.6) * dt;
+          const maxSpeed = sprint ? 6.6 : 3.7;
           forwardTmp.set(Math.sin(fps.yaw), 0, Math.cos(fps.yaw)).normalize();
           rightTmp.set(-Math.cos(fps.yaw), 0, Math.sin(fps.yaw)).normalize();
 
-          moveVec.set(0, 0, 0);
-          if (keys.has('KeyW')) moveVec.add(forwardTmp);
-          if (keys.has('KeyS')) moveVec.sub(forwardTmp);
-          if (keys.has('KeyD')) moveVec.add(rightTmp);
-          if (keys.has('KeyA')) moveVec.sub(rightTmp);
+          wishDir.set(0, 0, 0);
+          if (keys.has('KeyW')) wishDir.add(forwardTmp);
+          if (keys.has('KeyS')) wishDir.sub(forwardTmp);
+          if (keys.has('KeyD')) wishDir.add(rightTmp);
+          if (keys.has('KeyA')) wishDir.sub(rightTmp);
 
-          if (moveVec.lengthSq() > 0) {
-            moveVec.normalize().multiplyScalar(speed);
-            const allColliders = t.staticColliders.concat(t.seatColliders);
+          const targetVx = wishDir.lengthSq() > 0 ? wishDir.normalize().x * maxSpeed : 0;
+          const targetVz = wishDir.lengthSq() > 0 ? wishDir.z * maxSpeed : 0;
+
+          // Smooth inertial acceleration & crisp stopping
+          const accelLambda = wishDir.lengthSq() > 0 ? 14 : 18;
+          const vAlpha = dampFactor(accelLambda, dt);
+          fps.vel.x += (targetVx - fps.vel.x) * vAlpha;
+          fps.vel.z += (targetVz - fps.vel.z) * vAlpha;
+
+          const planarSpeed = Math.hypot(fps.vel.x, fps.vel.z);
+          if (planarSpeed > 0.015) {
             const resolved = resolvePlayerCollisions(
-              fps.pos.x + moveVec.x,
-              fps.pos.z + moveVec.z,
+              fps.pos.x + fps.vel.x * dt,
+              fps.pos.z + fps.vel.z * dt,
               0.25,
-              allColliders,
+              t.allColliders,
               ROOM_BOUNDS
             );
             fps.pos.x = resolved.x;
             fps.pos.z = resolved.z;
+
+            // Subtle natural footstep head-bob (scales smoothly with velocity)
+            fps.walkPhase += dt * (sprint ? 12.2 : 8.6);
+            const bobStrength = Math.min(1, planarSpeed / 3.5);
+            bobY = Math.sin(fps.walkPhase * 2) * 0.022 * bobStrength;
+            bobSide = Math.cos(fps.walkPhase) * 0.01 * bobStrength;
+          } else {
+            fps.vel.set(0, 0, 0);
           }
 
           if (keys.has('KeyC') || keys.has('KeyQ')) fps.targetY = 1.22;
           if (keys.has('Space')) fps.targetY = 1.62;
-          fps.pos.y += (fps.targetY - fps.pos.y) * 0.16;
+          fps.pos.y += (fps.targetY - fps.pos.y) * dampFactor(10, dt);
         }
 
-        // Crosshair prompt in FPS mode
         if (mode === 'fps_walk' && nowMs - crosshairTick > 110) {
           crosshairTick = nowMs;
           if (pointerLockedRef.current) {
@@ -1617,34 +1919,83 @@ export default function SeatMap3D({
           }
         }
 
-        camera.position.copy(fps.pos);
+        rightTmp.set(-Math.cos(fps.yaw), 0, Math.sin(fps.yaw));
+        camera.position.set(
+          fps.pos.x + rightTmp.x * bobSide,
+          fps.pos.y + bobY,
+          fps.pos.z + rightTmp.z * bobSide
+        );
         const cosP = Math.cos(fps.pitch);
         lookTargetTmp.set(
-          fps.pos.x + Math.sin(fps.yaw) * cosP * 6,
-          fps.pos.y + Math.sin(fps.pitch) * 6,
-          fps.pos.z + Math.cos(fps.yaw) * cosP * 6
+          camera.position.x + Math.sin(fps.yaw) * cosP * 6,
+          camera.position.y + Math.sin(fps.pitch) * 6,
+          camera.position.z + Math.cos(fps.yaw) * cosP * 6
         );
         camera.lookAt(lookTargetTmp);
       } else {
         controls.update();
       }
 
-      // 3. FIX LỖI ĐI GẦN BIẾN MẤT ĐỒ VẬT:
-      // CHỈ ẩn duy nhất chiếc ghế mà bạn đang trực tiếp ngồi thử bên trong! Không bao giờ ẩn ghế khi chỉ đi ngang gần!
+      // 4. Seat hover lift, ring/beacon pulse, and single-chair sit hiding (zero matrix churn!)
       const pulse = Math.sin(nowMs * 0.0045);
       const activeSeated = t.fpsState.seatedSeatCode;
       const isInteriorView = mode === 'fps_walk' || mode === 'seat_view';
+      const hoveredCode = hoveredSeatCodeRef.current;
+      const liftAlpha = dampFactor(16, dt);
+
+      // Update instanced chair hardware ONLY when hidden seated index changes
+      const hw = t.seatHardwareInstanced;
+      if (hw) {
+        const targetHiddenIdx =
+          isInteriorView && activeSeated && hw.codeToIndex.has(activeSeated)
+            ? hw.codeToIndex.get(activeSeated)
+            : -1;
+        if (targetHiddenIdx !== hw.hiddenIndex) {
+          // Restore previously hidden chair hardware
+          if (hw.hiddenIndex >= 0) {
+            const origMat = hw.originalMatrices[hw.hiddenIndex];
+            if (origMat) {
+              hw.frameMesh.setMatrixAt(hw.hiddenIndex, origMat);
+              hw.stemMesh.setMatrixAt(hw.hiddenIndex, origMat);
+              hw.shellMesh.setMatrixAt(hw.hiddenIndex, origMat);
+              hw.aoMesh.setMatrixAt(hw.hiddenIndex, origMat);
+            }
+          }
+          // Hide newly seated chair hardware
+          if (targetHiddenIdx >= 0) {
+            hideDummy.position.set(0, -100, 0);
+            hideDummy.scale.set(0, 0, 0);
+            hideDummy.updateMatrix();
+            hw.frameMesh.setMatrixAt(targetHiddenIdx, hideDummy.matrix);
+            hw.stemMesh.setMatrixAt(targetHiddenIdx, hideDummy.matrix);
+            hw.shellMesh.setMatrixAt(targetHiddenIdx, hideDummy.matrix);
+            hw.aoMesh.setMatrixAt(targetHiddenIdx, hideDummy.matrix);
+          }
+          hw.frameMesh.instanceMatrix.needsUpdate = true;
+          hw.stemMesh.instanceMatrix.needsUpdate = true;
+          hw.shellMesh.instanceMatrix.needsUpdate = true;
+          hw.aoMesh.instanceMatrix.needsUpdate = true;
+          hw.hiddenIndex = targetHiddenIdx;
+        }
+      }
 
       t.seatMeshes.forEach((entry, code) => {
         if (entry.mineBeacon.visible) {
-          entry.mineBeacon.position.y = 1.5 + pulse * 0.1;
-          entry.mineBeacon.rotation.y = nowMs * 0.002;
+          entry.mineBeacon.position.y = 1.52 + pulse * 0.09;
+          entry.mineBeacon.rotation.y = nowMs * 0.0022;
         }
         if (entry.ringMesh.visible) {
-          const s = 1 + pulse * 0.06;
+          const s = 1 + pulse * 0.055;
           entry.ringMesh.scale.set(s, s, 1);
         }
-        entry.hiddenGroup.visible = !(isInteriorView && activeSeated === code);
+        const shouldHide = isInteriorView && activeSeated === code;
+        entry.fabricMesh.visible = !shouldHide;
+
+        // Subtle hover float lift on seat upholstery for tactile feedback
+        const targetLift = !shouldHide && hoveredCode === code ? 0.028 : 0;
+        if (Math.abs(entry.fabricMesh.position.y - targetLift) > 0.0008) {
+          entry.fabricMesh.position.y += (targetLift - entry.fabricMesh.position.y) * liftAlpha;
+        }
       });
 
       if (t.ceilingGroup) {
@@ -1667,6 +2018,9 @@ export default function SeatMap3D({
       envRT.dispose();
       renderer.dispose();
       threeRef.current.seatMeshes.clear();
+      threeRef.current.seatHitboxes = [];
+      threeRef.current.seatHardwareInstanced = null;
+      threeRef.current.studyProps.clear();
       threeRef.current.sharedChairGeos = null;
       threeRef.current.lockers = [];
       threeRef.current.staffChairs = [];
@@ -1681,80 +2035,116 @@ export default function SeatMap3D({
     if (!t.scene || !env?.skyMat || !t.renderer) return;
     const isDark = theme === 'dark';
 
-    t.renderer.toneMappingExposure = isDark ? 0.76 : 0.82;
-    t.scene.environmentIntensity = isDark ? 0.24 : 0.34;
+    t.renderer.toneMappingExposure = isDark ? 0.84 : 0.9;
+    t.scene.environmentIntensity = isDark ? 0.28 : 0.4;
+    t.scene.fog = new THREE.FogExp2(isDark ? 0x0b1224 : 0xdde7ef, isDark ? 0.0052 : 0.0034);
 
     const oldSky = env.skyMat.map;
     env.skyMat.map = createSkyDomeTexture(isDark);
     env.skyMat.needsUpdate = true;
     oldSky?.dispose();
 
-    const oldFloor = env.floorMat.map;
-    env.floorMat.map = createTiledFloorTexture(isDark);
+    const oldFloorMap = env.floorMat.map;
+    const oldFloorBump = env.floorMat.bumpMap;
+    const oldFloorRough = env.floorMat.roughnessMap;
+    const nextFloorSet = createTiledFloorTextures(isDark, t.maxAniso);
+    env.floorMat.map = nextFloorSet.map;
+    env.floorMat.bumpMap = nextFloorSet.bumpMap;
+    env.floorMat.roughnessMap = nextFloorSet.roughnessMap;
     env.floorMat.needsUpdate = true;
-    oldFloor?.dispose();
+    oldFloorMap?.dispose();
+    oldFloorBump?.dispose();
+    oldFloorRough?.dispose();
 
-    env.wallMat.color.setHex(isDark ? 0x1f2736 : 0xdad1c3);
+    const oldWallMap = env.wallMat.map;
+    env.wallMat.map = createPlasterWallTexture(isDark, t.maxAniso);
+    env.wallMat.needsUpdate = true;
+    oldWallMap?.dispose();
+
+    const oldLawnMap = env.campusLawnMat.map;
+    env.campusLawnMat.map = createCampusLawnTexture(isDark, t.maxAniso);
+    env.campusLawnMat.needsUpdate = true;
+    oldLawnMap?.dispose();
+
     env.wallCapMat.color.setHex(isDark ? 0x101622 : 0x3b3834);
-    env.ceilingSlabMat?.color.setHex(isDark ? 0x161d2b : 0xded5c7);
-    env.campusLawnMat.color.setHex(isDark ? 0x12261c : 0x628f5e);
-    env.terraceMat.color.setHex(isDark ? 0x283244 : 0xcbc2b3);
-    env.borderMat.color.setHex(isDark ? 0x2b3648 : 0xb8b2a6);
-    env.buildingMat.color.setHex(isDark ? 0x1b2434 : 0xd9d2c5);
-    env.buildingWinMat.color.setHex(isDark ? 0xfde68a : 0x7ab8dc);
+    env.ceilingSlabMat?.color.setHex(isDark ? 0x141b28 : 0xe0d8ca);
+    env.terraceMat.color.setHex(isDark ? 0x252f42 : 0xd0c7b8);
+    env.borderMat.color.setHex(isDark ? 0x263042 : 0xb5aea2);
+    env.buildingMat.color.setHex(isDark ? 0x1a2333 : 0xdad3c6);
+    env.buildingWinMat.color.setHex(isDark ? 0xfde68a : 0x7cb6d9);
     env.buildingWinMat.emissive.setHex(isDark ? 0xd97706 : 0x000000);
-    env.buildingWinMat.emissiveIntensity = isDark ? 0.5 : 0;
+    env.buildingWinMat.emissiveIntensity = isDark ? 0.55 : 0;
 
-    env.hemiLight.color.setHex(isDark ? 0x51607a : 0xfff3e0);
-    env.hemiLight.groundColor.setHex(isDark ? 0x1a2030 : 0x9b866d);
-    env.hemiLight.intensity = isDark ? 0.36 : 0.48;
+    if (env.sunbeamMat) env.sunbeamMat.opacity = isDark ? 0 : 0.72;
+    if (env.rectAoMat) env.rectAoMat.opacity = isDark ? 0.42 : 0.62;
+    if (env.radialAoMat) env.radialAoMat.opacity = isDark ? 0.4 : 0.56;
 
-    env.sunLight.color.setHex(isDark ? 0x8fb3e8 : 0xffdfba);
-    env.sunLight.intensity = isDark ? 0.36 : 0.86;
+    env.hemiLight.color.setHex(isDark ? 0x5c7094 : 0xfff5e6);
+    env.hemiLight.groundColor.setHex(isDark ? 0x161d2c : 0x9c8469);
+    env.hemiLight.intensity = isDark ? 0.42 : 0.54;
+
+    env.sunLight.color.setHex(isDark ? 0x8fb5eb : 0xffe0b8);
+    env.sunLight.intensity = isDark ? 0.4 : 1.05;
+
+    if (env.fillLight) {
+      env.fillLight.color.setHex(isDark ? 0x3b4d70 : 0xcce3ff);
+      env.fillLight.intensity = isDark ? 0.16 : 0.24;
+    }
 
     (env.warmLamps || []).forEach((pl) => {
-      pl.intensity = isDark ? 1.55 : 0.52;
+      pl.intensity = isDark ? 1.85 : 0.48;
     });
 
     Object.values(env.zonePads || {}).forEach((zp) => {
       zp.mat.color.setHex(isDark ? zp.dark : zp.light);
-      zp.mat.opacity = 0.52;
+      zp.mat.opacity = isDark ? 0.44 : 0.42;
     });
   }, [theme, sceneReadySeq]);
 
-  // Toggle labels from Top Taskbar
   useEffect(() => {
     if (threeRef.current.labelGroup) {
       threeRef.current.labelGroup.visible = showLabels;
     }
   }, [showLabels, sceneReadySeq]);
 
-  // ---------------- BUILD & UPDATE ALL 164 SCULPTED CHAIRS ----------------
+  // ---------------- BUILD & UPDATE ALL 148 INSTANCED ERGONOMIC CHAIRS + LIVED-IN PROPS ----------------
   useEffect(() => {
     const t = threeRef.current;
     if (!t.scene || !seats.length || !t.sharedChairGeos) return;
 
     if (!t.fabricTextures) {
-      t.fabricTextures = createFabricTextures();
+      t.fabricTextures = createFabricTextures(t.maxAniso);
     }
 
     const geos = t.sharedChairGeos;
-    const { steelMat, chromeMat, shellMat } = t.envObjects;
+    const {
+      steelMat,
+      chromeMat,
+      shellMat,
+      radialAoMat,
+      hitboxMat,
+      darkWoodMat,
+      screenMats,
+    } = t.envObjects;
     const nextSeatColliders = [];
 
     const activeCodes = new Set(seats.map((s) => s.code));
+    let structureChanged = false;
+
     t.seatMeshes.forEach((entry, code) => {
       if (!activeCodes.has(code)) {
         t.scene.remove(entry.group);
         entry.fabricMat.dispose();
         entry.ringMat.dispose();
         t.seatMeshes.delete(code);
+        structureChanged = true;
       }
     });
 
-    seats.forEach((seat) => {
+    seats.forEach((seat, sIdx) => {
       let entry = t.seatMeshes.get(seat.code);
       if (!entry) {
+        structureChanged = true;
         const group = new THREE.Group();
         group.position.set(seat.position.x, 0, seat.position.z);
         group.rotation.y = seat.position.rotationY || 0;
@@ -1763,25 +2153,25 @@ export default function SeatMap3D({
         const fabricMat = new THREE.MeshStandardMaterial({
           map: t.fabricTextures.map,
           bumpMap: t.fabricTextures.bumpMap,
-          bumpScale: 0.008,
+          bumpScale: 0.009,
           color: STATUS_COLORS.available,
-          roughness: 0.9,
+          roughness: 0.86,
           metalness: 0.02,
           transparent: true,
           opacity: 1,
         });
 
-        const hiddenGroup = buildSculptedChair(geos, {
-          fabricMat,
-          frameMat: steelMat,
-          chromeMat,
-          shellMat,
-          isExecutive: false,
-        });
-        hiddenGroup.traverse((o) => {
-          o.userData = { isSeat: true, seatCode: seat.code };
-          o.frustumCulled = false;
-        });
+        // Merged upholstery (cushion + backrest = 1 draw call per seat!)
+        const fabricMesh = new THREE.Mesh(geos.fabricMerged, fabricMat);
+        fabricMesh.castShadow = true;
+        fabricMesh.receiveShadow = true;
+        fabricMesh.frustumCulled = false;
+        fabricMesh.userData = { isSeat: true, seatCode: seat.code };
+
+        // Lightweight invisible raycast hitbox (0 draw calls, O(1) fast intersection!)
+        const hitBox = new THREE.Mesh(geos.hitBox, hitboxMat);
+        hitBox.userData = { isSeat: true, seatCode: seat.code };
+        hitBox.frustumCulled = false;
 
         const ringMat = new THREE.MeshBasicMaterial({
           color: 0x0ea5e9,
@@ -1791,7 +2181,7 @@ export default function SeatMap3D({
         });
         const ringMesh = new THREE.Mesh(geos.ring, ringMat);
         ringMesh.rotation.x = -Math.PI / 2;
-        ringMesh.position.y = 0.025;
+        ringMesh.position.y = 0.026;
         ringMesh.visible = false;
 
         const mineBeacon = new THREE.Mesh(
@@ -1799,17 +2189,17 @@ export default function SeatMap3D({
           new THREE.MeshStandardMaterial({
             color: 0xc8102e,
             emissive: 0xc8102e,
-            emissiveIntensity: 0.65,
-            roughness: 0.25,
+            emissiveIntensity: 0.72,
+            roughness: 0.22,
           })
         );
-        mineBeacon.position.y = 1.5;
+        mineBeacon.position.y = 1.52;
         mineBeacon.visible = false;
 
-        group.add(hiddenGroup, ringMesh, mineBeacon);
+        group.add(fabricMesh, hitBox, ringMesh, mineBeacon);
         t.scene.add(group);
 
-        entry = { group, hiddenGroup, fabricMat, ringMesh, ringMat, mineBeacon };
+        entry = { group, fabricMesh, hitBox, fabricMat, ringMesh, ringMat, mineBeacon };
         t.seatMeshes.set(seat.code, entry);
       }
 
@@ -1824,7 +2214,9 @@ export default function SeatMap3D({
         ignoreKey: seat.code,
       });
 
-      const colorHex = seat.isMaintenance ? 0x64748b : (STATUS_COLORS[seat.status] ?? STATUS_COLORS.available);
+      const colorHex = seat.isMaintenance
+        ? 0x64748b
+        : STATUS_COLORS[seat.status] ?? STATUS_COLORS.available;
       const isSelected = selectedSeatCode === seat.code;
       const isMatched = !matchedSeatCodes || matchedSeatCodes.has(seat.code);
 
@@ -1833,10 +2225,10 @@ export default function SeatMap3D({
 
       if (isSelected) {
         entry.fabricMat.emissive.setHex(colorHex);
-        entry.fabricMat.emissiveIntensity = 0.34;
+        entry.fabricMat.emissiveIntensity = 0.36;
       } else if (seat.isMine) {
         entry.fabricMat.emissive.setHex(colorHex);
-        entry.fabricMat.emissiveIntensity = 0.22;
+        entry.fabricMat.emissiveIntensity = 0.24;
       } else {
         entry.fabricMat.emissive.setHex(0x000000);
         entry.fabricMat.emissiveIntensity = 0;
@@ -1845,9 +2237,96 @@ export default function SeatMap3D({
       entry.ringMesh.visible = isSelected || Boolean(seat.isMine);
       entry.ringMat.color.setHex(seat.isMine ? 0xc8102e : 0x0ea5e9);
       entry.mineBeacon.visible = Boolean(seat.isMine);
+
+      // Lived-in realistic laptop/notebook/coffee mug on occupied non-PC desks!
+      if (!seat.hasPC && seat.status === 'occupied' && !seat.isMaintenance) {
+        if (!t.studyProps.has(seat.code) && t.studyProps.size < 18) {
+          const rotY = seat.position.rotationY || 0;
+          const forwardOffset = seat.zone === 'CUA_SO' ? 0.78 : seat.zone === 'PC_12' ? 0.56 : 0.52;
+          const px = seat.position.x + Math.sin(rotY) * forwardOffset;
+          const pz = seat.position.z + Math.cos(rotY) * forwardOffset;
+          const prop = buildStudyPropCluster(sIdx, {
+            chromeMat,
+            screenMat: screenMats[sIdx % screenMats.length],
+            darkWoodMat,
+          });
+          prop.position.set(px, 0.772, pz);
+          prop.rotation.y = rotY + Math.PI;
+          t.scene.add(prop);
+          t.studyProps.set(seat.code, prop);
+        }
+      } else if (t.studyProps.has(seat.code)) {
+        const oldProp = t.studyProps.get(seat.code);
+        t.scene.remove(oldProp);
+        t.studyProps.delete(seat.code);
+      }
     });
 
+    // Rebuild 4 ultra-fast InstancedMeshes for ALL 148 chair frames, chrome stems, back shells & contact AO!
+    if (structureChanged || !t.seatHardwareInstanced) {
+      if (t.seatHardwareInstanced) {
+        t.scene.remove(
+          t.seatHardwareInstanced.frameMesh,
+          t.seatHardwareInstanced.stemMesh,
+          t.seatHardwareInstanced.shellMesh,
+          t.seatHardwareInstanced.aoMesh
+        );
+      }
+
+      const count = seats.length;
+      const frameMesh = new THREE.InstancedMesh(geos.frameMerged, steelMat, count);
+      const stemMesh = new THREE.InstancedMesh(geos.chromeStem, chromeMat, count);
+      const shellMesh = new THREE.InstancedMesh(geos.backShell, shellMat, count);
+      const aoMesh = new THREE.InstancedMesh(geos.contactAO, radialAoMat, count);
+
+      frameMesh.castShadow = true;
+      frameMesh.receiveShadow = true;
+      shellMesh.castShadow = true;
+      aoMesh.renderOrder = 1;
+      [frameMesh, stemMesh, shellMesh, aoMesh].forEach((m) => {
+        m.frustumCulled = false;
+      });
+
+      const dummy = new THREE.Object3D();
+      const codeToIndex = new Map();
+      const originalMatrices = [];
+
+      seats.forEach((seat, idx) => {
+        dummy.position.set(seat.position.x, 0, seat.position.z);
+        dummy.rotation.set(0, seat.position.rotationY || 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        const matCopy = dummy.matrix.clone();
+        originalMatrices.push(matCopy);
+        codeToIndex.set(seat.code, idx);
+
+        frameMesh.setMatrixAt(idx, matCopy);
+        stemMesh.setMatrixAt(idx, matCopy);
+        shellMesh.setMatrixAt(idx, matCopy);
+        aoMesh.setMatrixAt(idx, matCopy);
+      });
+
+      frameMesh.instanceMatrix.needsUpdate = true;
+      stemMesh.instanceMatrix.needsUpdate = true;
+      shellMesh.instanceMatrix.needsUpdate = true;
+      aoMesh.instanceMatrix.needsUpdate = true;
+
+      t.scene.add(frameMesh, stemMesh, shellMesh, aoMesh);
+      t.seatHardwareInstanced = {
+        frameMesh,
+        stemMesh,
+        shellMesh,
+        aoMesh,
+        codeToIndex,
+        originalMatrices,
+        hiddenIndex: -1,
+      };
+
+      t.seatHitboxes = Array.from(t.seatMeshes.values()).map((e) => e.hitBox);
+    }
+
     t.seatColliders = nextSeatColliders;
+    t.allColliders = t.staticColliders.concat(nextSeatColliders);
   }, [seats, selectedSeatCode, matchedSeatCodes, sceneReadySeq]);
 
   const currentPovSeat = seats.find((s) => s.code === (seatedCode || selectedSeatCode));
@@ -1858,24 +2337,24 @@ export default function SeatMap3D({
         isFullscreen ? 'rounded-none border-0' : 'rounded-2xl border border-slate-200 dark:border-slate-800'
       }`}
     >
-      {/* Three.js Canvas — Clean, không còn các nút chế độ che phía trên! */}
+      {/* Three.js Canvas */}
       <div ref={containerRef} className="w-full h-full" />
 
       {/* FPS Crosshair & E/F Interaction Prompt */}
       {cameraMode === 'fps_walk' && pointerLocked && (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
-          <div className="w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_0_2px_rgba(0,0,0,0.7)]" />
+          <div className="w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_0_2px_rgba(0,0,0,0.75)] transition-transform duration-150" />
           {crosshairPrompt && (
-            <div className="mt-4 px-3.5 py-1.5 rounded-xl bg-slate-950/95 text-white text-xs sm:text-sm font-bold border border-white/20 shadow-lg">
+            <div className="mt-4 px-3.5 py-1.5 rounded-xl bg-slate-950/90 backdrop-blur-md text-white text-xs sm:text-sm font-bold border border-white/20 shadow-xl">
               {crosshairPrompt}
             </div>
           )}
         </div>
       )}
 
-      {/* FPS Paused Overlay when cursor unlocked (ESC) */}
+      {/* FPS Paused Overlay */}
       {cameraMode === 'fps_walk' && !pointerLocked && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/35 backdrop-blur-[1px] pointer-events-none">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/35 backdrop-blur-[2px] pointer-events-none">
           <div className="pointer-events-auto bg-slate-900/95 text-white px-6 py-5 rounded-2xl border border-white/15 shadow-2xl text-center space-y-3 max-w-sm">
             <div className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-sky-500/20 text-sky-400">
               <Lock className="w-5 h-5" />
@@ -1891,14 +2370,14 @@ export default function SeatMap3D({
               <button
                 type="button"
                 onClick={requestFpsPointerLock}
-                className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer transition"
               >
                 Tiếp tục lia chuột FPS
               </button>
               <button
                 type="button"
                 onClick={goOverview}
-                className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer transition"
               >
                 Về Toàn cảnh
               </button>
@@ -1909,7 +2388,7 @@ export default function SeatMap3D({
 
       {/* Compact Bottom HUD ONLY when in FPS or Seat View */}
       {cameraMode === 'fps_walk' ? (
-        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-2 bg-slate-900/95 text-white px-4 py-2.5 rounded-2xl border border-white/15 shadow-xl">
+        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-2 bg-slate-900/92 backdrop-blur-md text-white px-4 py-2.5 rounded-2xl border border-white/15 shadow-xl">
           <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
           <div className="text-xs leading-tight">
             <div className="font-bold">
@@ -1917,7 +2396,7 @@ export default function SeatMap3D({
             </div>
             <div className="text-[11px] text-slate-300">
               <strong className="text-sky-300">WASD</strong> đi •{' '}
-              <strong className="text-sky-300">Lia chuột</strong> xoay 360° •{' '}
+              <strong className="text-sky-300">Shift</strong> chạy •{' '}
               <strong className="text-emerald-300">E</strong> chọn đặt / mở tủ •{' '}
               <strong className="text-amber-300">F</strong> ngồi thử / đứng dậy •{' '}
               <strong className="text-sky-300">ESC</strong> mở chuột
@@ -1926,13 +2405,13 @@ export default function SeatMap3D({
           <button
             type="button"
             onClick={goOverview}
-            className="ml-auto px-3 py-1.5 rounded-lg bg-ptit hover:bg-ptit-dark text-xs font-bold cursor-pointer"
+            className="ml-auto px-3 py-1.5 rounded-lg bg-ptit hover:bg-ptit-dark text-xs font-bold cursor-pointer transition"
           >
             Thoát FPS
           </button>
         </div>
       ) : cameraMode === 'seat_view' || cameraMode === 'seat_orbit' ? (
-        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-2 bg-slate-900/95 text-white px-4 py-2.5 rounded-2xl border border-white/15 shadow-xl">
+        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-2 bg-slate-900/92 backdrop-blur-md text-white px-4 py-2.5 rounded-2xl border border-white/15 shadow-xl">
           <span className="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
           <div className="text-xs leading-tight">
             <div className="font-bold">
@@ -1941,14 +2420,14 @@ export default function SeatMap3D({
                 : `Đang xoay quanh ghế ${currentPovSeat?.code || ''}`}
             </div>
             <div className="text-[11px] text-slate-300">
-              Kéo chuột xoay 360° quanh vị trí ngồi • ESC quay về Toàn cảnh
+              Kéo chuột xoay 360° • Lăn chuột zoom mượt • ESC quay về Toàn cảnh
             </div>
           </div>
           <div className="flex items-center gap-1.5 ml-auto">
             <button
               type="button"
               onClick={() => enterFpsWalkMode(true)}
-              className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition"
             >
               <Gamepad2 className="w-3.5 h-3.5" />
               Đứng dậy đi FPS
@@ -1958,7 +2437,7 @@ export default function SeatMap3D({
                 <button
                   type="button"
                   onClick={() => enterSeatOrbit(currentPovSeat)}
-                  className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
                 >
                   <Compass className="w-3.5 h-3.5" />
                   Nhìn ngoài ghế
@@ -1967,7 +2446,7 @@ export default function SeatMap3D({
                 <button
                   type="button"
                   onClick={() => sitInSeat(currentPovSeat, { keepFpsMode: false })}
-                  className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   Ngồi thử
@@ -1976,7 +2455,7 @@ export default function SeatMap3D({
             <button
               type="button"
               onClick={goOverview}
-              className="px-3 py-1.5 rounded-lg bg-ptit hover:bg-ptit-dark text-xs font-bold cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-ptit hover:bg-ptit-dark text-xs font-bold cursor-pointer transition"
             >
               Toàn cảnh
             </button>
@@ -1984,13 +2463,13 @@ export default function SeatMap3D({
         </div>
       ) : null}
 
-      {/* Hover Tooltip */}
+      {/* Glassmorphic Hover Tooltip */}
       {hoveredInfo && (
         <div
-          className="pointer-events-none absolute z-20 px-3.5 py-2.5 rounded-xl bg-slate-950/95 text-white text-xs shadow-xl border border-white/15 max-w-[260px]"
+          className="pointer-events-none absolute z-20 px-3.5 py-2.5 rounded-xl bg-slate-950/90 backdrop-blur-md text-white text-xs shadow-2xl border border-white/15 max-w-[260px]"
           style={{
             left: Math.min(tooltipPos.x + 14, (containerRef.current?.clientWidth || 600) - 265),
-            top: Math.max(12, tooltipPos.y - 72),
+            top: Math.max(12, tooltipPos.y - 78),
           }}
         >
           {hoveredInfo.type === 'seat' ? (
