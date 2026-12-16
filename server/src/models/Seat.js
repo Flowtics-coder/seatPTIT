@@ -25,7 +25,7 @@ const seatSchema = new mongoose.Schema(
     hasOutlet: { type: Boolean, default: false },
     nearWindow: { type: Boolean, default: false },
     quietLevel: { type: String, default: 'Yên tĩnh' },
-    pricePerHour: { type: Number, default: 10000 },
+    pricePerHour: { type: Number, default: 5000 },
     position: {
       x: { type: Number, required: true },
       z: { type: Number, required: true },

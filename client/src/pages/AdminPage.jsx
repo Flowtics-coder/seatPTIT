@@ -62,10 +62,10 @@ export default function AdminPage() {
   // Tab 2: Seats & Pricing
   const [seats, setSeats] = useState([]);
   const [zonePriceInputs, setZonePriceInputs] = useState({
-    PTIT_PC: '15000',
-    PC_12: '12000',
-    GHE_DON: '10000',
-    CUA_SO: '12000',
+    PTIT_PC: '5000',
+    PC_12: '5000',
+    GHE_DON: '5000',
+    CUA_SO: '5000',
   });
   const [seatPriceInputs, setSeatPriceInputs] = useState({});
   const [seatSearch, setSeatSearch] = useState('');

@@ -35,7 +35,7 @@ const bookingSchema = new mongoose.Schema(
 
     paymentCode: { type: String, required: true, unique: true },
     checkoutCode: { type: String, required: true, index: true },
-    pricePerHour: { type: Number, default: 10000 },
+    pricePerHour: { type: Number, default: 5000 },
 
     holdStartedAt: { type: Date, default: Date.now },
     holdExpiresAt: { type: Date, required: true, index: true },

@@ -18,7 +18,7 @@ export const ZONES_META = {
     shortName: 'PTIT PC',
     description: '3 dãy bàn dài đối diện tích hợp 24 máy tính PC & ổ điện',
     color: '#bae6fd',
-    pricePerHour: 15000,
+    pricePerHour: 5000,
     bounds: { x: -14.8, z: -8.4, width: 6.8, depth: 9.6 },
   },
   PC_12: {
@@ -27,7 +27,7 @@ export const ZONES_META = {
     shortName: 'Khu bàn đôi 12 chỗ',
     description: '6 cụm bàn học đối diện có vách ngăn kín riêng tư, đèn bàn & ổ điện',
     color: '#c7d2fe',
-    pricePerHour: 12000,
+    pricePerHour: 5000,
     bounds: { x: 0.7, z: -11.3, width: 20.6, depth: 2.9 },
   },
   GHE_DON: {
@@ -36,7 +36,7 @@ export const ZONES_META = {
     shortName: 'Khu ghế đơn',
     description: '3 dãy bàn đôi tách 2 cụm Trái – Phải (32 ghế/dãy), có lối đi dọc ở chính giữa',
     color: '#dcfce7',
-    pricePerHour: 10000,
+    pricePerHour: 5000,
     bounds: { x: -5.9, z: 4.4, width: 23.6, depth: 11.1 },
   },
   CUA_SO: {
@@ -45,7 +45,7 @@ export const ZONES_META = {
     shortName: 'Đối diện cửa sổ',
     description: '16 vị trí hướng thẳng cửa sổ kính ngắm bầu trời & khuôn viên, có ổ điện',
     color: '#f3e8ff',
-    pricePerHour: 12000,
+    pricePerHour: 5000,
     bounds: { x: -5.9, z: 12.6, width: 24.4, depth: 2.3 },
   },
 };

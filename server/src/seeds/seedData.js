@@ -43,6 +43,11 @@ export async function ensureBaseSeed({ resetAll = false } = {}) {
     },
   }));
   await Seat.bulkWrite(bulkOps);
+  // Đồng bộ đơn giá mặc định cũ (10k/12k/15k) về chuẩn 5.000đ/giờ cho toàn bộ 148 ghế
+  await Seat.updateMany(
+    { pricePerHour: { $in: [10000, 12000, 15000] } },
+    { $set: { pricePerHour: 5000 } }
+  );
   const validCodes = catalog.map((c) => c.code);
   const obsoleteSeats = await Seat.find({ code: { $nin: validCodes } }).select('_id code').lean();
   if (obsoleteSeats.length > 0) {

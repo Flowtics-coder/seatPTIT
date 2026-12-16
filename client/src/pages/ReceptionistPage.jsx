@@ -289,7 +289,7 @@ export default function ReceptionistPage() {
                         : b.elapsedSeconds;
                       const liveFee = Math.max(
                         2000,
-                        Math.ceil(((Math.max(1, Math.ceil(liveSec / 60)) / 60) * (b.pricePerHour || 10000)) / 1000) *
+                        Math.ceil(((Math.max(1, Math.ceil(liveSec / 60)) / 60) * (b.pricePerHour || 5000)) / 1000) *
                           1000
                       );
                       return (

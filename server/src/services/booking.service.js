@@ -17,7 +17,7 @@ export function generateCheckoutCode() {
   return `CK-${num}-${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
 }
 
-export function calculateUsageFee(durationSeconds, pricePerHour = 10000) {
+export function calculateUsageFee(durationSeconds, pricePerHour = 5000) {
   // Tính theo phút thực tế, tối thiểu tính tròn lên 15 phút đầu hoặc tối thiểu 2.000đ
   const minutes = Math.max(1, Math.ceil(durationSeconds / 60));
   const raw = (minutes / 60) * pricePerHour;
