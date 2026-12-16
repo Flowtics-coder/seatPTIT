@@ -9,7 +9,6 @@ import {
   Box,
   QrCode,
   Clock,
-  Sparkles,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -121,71 +120,57 @@ export default function AuthPage() {
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         {/* Left Feature Pitch */}
         <div className="lg:col-span-7 space-y-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-50 dark:bg-red-950/60 border border-red-200/80 dark:border-red-800/60 text-ptit dark:text-red-300 text-xs font-bold">
-            <Sparkles className="w-3.5 h-3.5" />
-            Bắt buộc đăng ký / đăng nhập tài khoản để đặt chỗ ngồi
-          </div>
-
-          <div className="space-y-3">
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">
-              Khám phá không gian 3D &amp; đặt chỗ ngồi trực quan tại{' '}
-              <span className="text-ptit">SEATPTIT</span>
-            </h1>
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-              Đi dạo góc nhìn thứ nhất như game FPS, ngồi thử từng ghế xoay 360°, giữ chỗ 5 phút
-              thanh toán VietQR, tự động tính giờ và nhấn Checkout trực tiếp ngay trên màn hình.
-            </p>
-          </div>
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">
+            Khám phá không gian 3D &amp; đặt chỗ ngồi trực quan tại{' '}
+            <span className="text-ptit">SEATPTIT</span>
+          </h1>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-1.5">
-              <div className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-950 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center">
                 <Box className="w-4 h-4" />
               </div>
               <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                Không gian 3D chân thực (148 ghế)
+                Không gian 3D (148 ghế)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                PTIT PC (24), Khu bàn đôi (12), Khu ghế đơn 3 dãy tách đôi (96), Đối diện cửa sổ
-                (16), 6 Kệ sách rộng &amp; 16 Tủ đồ đóng mở được.
+                4 khu tự học có ổ điện, 6 kệ sách và 16 tủ đồ trực quan.
               </p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-1.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-950 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center">
                 <QrCode className="w-4 h-4" />
               </div>
               <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                Giữ chỗ 5 phút &amp; Thanh toán VietQR
+                Giữ chỗ 5 phút &amp; VietQR
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Xanh lá = Trống, Vàng = Đợi thanh toán 5p, Đỏ = Đã đặt &amp; đang tính giờ sử dụng.
+                Xanh (trống), vàng (chờ thanh toán 5p), đỏ (đang sử dụng).
               </p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-1.5">
-              <div className="w-8 h-8 rounded-lg bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center">
                 <ShieldCheck className="w-4 h-4" />
               </div>
               <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                Chống giữ chỗ ảo công bằng
+                Chống giữ chỗ ảo
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                3 lần giữ không thanh toán phạt tăng dần: 5p → 30p → 1h → 12h → 1 ngày → 1 tuần → 1
-                tháng → 6 tháng → 1 năm (reset sau 1 ngày giờ VN).
+                Khóa đặt chỗ tăng dần khi giữ ghế quá hạn không thanh toán.
               </p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-1.5">
-              <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center">
                 <Clock className="w-4 h-4" />
               </div>
               <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                Checkout trực tiếp trên web
+                Checkout ngay trên web
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Sau khi thanh toán, đồng hồ bắt đầu tính giờ và nút Checkout hiển thị ngay lập tức;
-                cần Checkout trước khi đặt chỗ ngồi tiếp theo.
+                Tự động tính giờ sau thanh toán và trả ghế trực tiếp 1 chạm.
               </p>
             </div>
           </div>
