@@ -15,6 +15,41 @@ export function formatHHMMSS(totalSeconds) {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+export function formatDurationShort(totalSeconds) {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  if (safe === 0) return '0s';
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) return `${hrs}g ${mins}p`;
+  if (mins > 0) return secs > 0 ? `${mins}p ${secs}s` : `${mins}p`;
+  return `${secs}s`;
+}
+
+export function formatVietnamDateOnly(isoString) {
+  if (!isoString) return '--';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '--';
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(d);
+}
+
+export function formatVietnamTimeOnly(isoString) {
+  if (!isoString) return '--:--';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
 export function formatBanCountdown(totalSeconds) {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
   if (safe <= 0) return '00:00';

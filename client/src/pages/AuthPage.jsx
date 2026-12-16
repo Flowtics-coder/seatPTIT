@@ -83,9 +83,11 @@ export default function AuthPage() {
       {/* Top Bar */}
       <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-ptit to-rose-700 text-white flex items-center justify-center font-extrabold text-lg shadow">
-            S
-          </div>
+          <img
+            src="/logo-seatptit.png"
+            alt="SeatPTIT"
+            className="w-10 h-10 object-contain shrink-0"
+          />
           <div>
             <div className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
               Seat<span className="text-ptit">PTIT</span>

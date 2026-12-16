@@ -15,7 +15,7 @@ export function ToastProvider({ children }) {
 
   const showToast = useCallback((message, type = 'info', duration = 4200) => {
     const id = ++toastSeq;
-    setToasts((prev) => [...prev.slice(-4), { id, message, type }]);
+    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
     if (duration > 0) {
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -25,11 +25,11 @@ export function ToastProvider({ children }) {
 
   const value = useMemo(() => ({ showToast, dismiss }), [showToast, dismiss]);
 
-  const styles = {
-    success: 'bg-emerald-600 text-white border-emerald-500',
-    warning: 'bg-amber-500 text-slate-950 border-amber-400',
-    danger: 'bg-rose-600 text-white border-rose-500',
-    info: 'bg-slate-900 text-white dark:bg-slate-800 border-slate-700',
+  const iconColors = {
+    success: 'text-emerald-600 dark:text-emerald-400',
+    warning: 'text-amber-600 dark:text-amber-400',
+    danger: 'text-ptit dark:text-red-400',
+    info: 'text-zinc-600 dark:text-zinc-300',
   };
 
   const icons = {
@@ -48,14 +48,14 @@ export function ToastProvider({ children }) {
           return (
             <div
               key={t.id}
-              className={`pointer-events-auto flex items-start gap-2.5 px-4 py-3 rounded-xl border shadow-xl text-xs sm:text-sm font-medium animate-in fade-in slide-in-from-bottom-2 ${styles[t.type] || styles.info}`}
+              className="pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#18181B] text-zinc-900 dark:text-zinc-100 shadow-lg text-xs font-medium animate-ui-modal"
             >
-              <Icon className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="flex-1 leading-snug">{t.message}</div>
+              <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${iconColors[t.type] || iconColors.info}`} />
+              <div className="flex-1 leading-relaxed">{t.message}</div>
               <button
                 type="button"
                 onClick={() => dismiss(t.id)}
-                className="opacity-75 hover:opacity-100 p-0.5 rounded"
+                className="text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 p-0.5 rounded transition-colors cursor-pointer"
                 aria-label="Đóng thông báo"
               >
                 <X className="w-3.5 h-3.5" />

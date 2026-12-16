@@ -8,7 +8,6 @@ import {
   Monitor,
   SunMedium,
   X,
-  History,
   ShieldAlert,
   RotateCcw,
   Minimize2,
@@ -29,14 +28,15 @@ import SeatMap2D from '../components/SeatMap2D.jsx';
 import SessionSidebar from '../components/SessionSidebar.jsx';
 import PaymentQRModal from '../components/PaymentQRModal.jsx';
 import PenaltyPanel from '../components/PenaltyPanel.jsx';
-import { formatHHMMSS, formatVND, getBookingStatusLabel } from '../utils/format.js';
+import BookingHistoryDrawer from '../components/BookingHistoryDrawer.jsx';
+import { formatHHMMSS, formatVND } from '../utils/format.js';
 
 const ZONE_FILTERS = [
-  { key: 'ALL', label: 'Tất cả (148)' },
-  { key: 'PTIT_PC', label: 'PTIT PC (24)' },
-  { key: 'PC_12', label: 'Bàn đôi (12)' },
-  { key: 'GHE_DON', label: 'Ghế đơn (96)' },
-  { key: 'CUA_SO', label: 'Cửa sổ (16)' },
+  { key: 'ALL', label: 'Tất cả', count: 148 },
+  { key: 'PTIT_PC', label: 'PTIT PC', count: 24 },
+  { key: 'PC_12', label: 'Bàn đôi', count: 12 },
+  { key: 'GHE_DON', label: 'Ghế đơn', count: 96 },
+  { key: 'CUA_SO', label: 'Cửa sổ', count: 16 },
 ];
 
 export default function BookingPage() {
@@ -48,12 +48,14 @@ export default function BookingPage() {
   const [stats, setStats] = useState({ total: 148, available: 0, pending_payment: 0, occupied: 0 });
   const [history, setHistory] = useState([]);
   const [loadingMap, setLoadingMap] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const [viewMode, setViewMode] = useState('3d'); // '3d' | '2d'
   const [cameraMode, setCameraMode] = useState('overview');
   const [showLabels, setShowLabels] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const mapStageRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   const [selectedSeatCode, setSelectedSeatCode] = useState('CS01');
   const [cameraCommand, setCameraCommand] = useState(null);
@@ -64,7 +66,7 @@ export default function BookingPage() {
   const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [searchCode, setSearchCode] = useState('');
 
-  // Modals
+  // Modals / Drawers
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [penaltyModalOpen, setPenaltyModalOpen] = useState(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
@@ -77,6 +79,7 @@ export default function BookingPage() {
 
   const syncAll = useCallback(
     async ({ silent = false } = {}) => {
+      if (!silent) setRefreshing(true);
       try {
         const [seatRes, bookingRes] = await Promise.all([seatApi.list(), bookingApi.me()]);
         const serverNow = new Date(bookingRes.data.serverTime || seatRes.data.serverTime).getTime();
@@ -109,6 +112,9 @@ export default function BookingPage() {
         }
       } finally {
         setLoadingMap(false);
+        if (!silent) {
+          setTimeout(() => setRefreshing(false), 260);
+        }
       }
     },
     [setActiveBooking, setPenalty, showToast]
@@ -132,6 +138,33 @@ export default function BookingPage() {
     const timer = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  // Global lightweight UX shortcuts: "/" focuses search, "Escape" closes penalty modal
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && penaltyModalOpen) {
+        setPenaltyModalOpen(false);
+        return;
+      }
+      if (
+        e.key === '/' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !historyModalOpen &&
+        !penaltyModalOpen &&
+        !paymentModalOpen
+      ) {
+        const tag = document.activeElement?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (document.pointerLockElement) return;
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [penaltyModalOpen, historyModalOpen, paymentModalOpen]);
 
   const serverAlignedNow = nowTick + clockOffsetRef.current;
 
@@ -198,12 +231,22 @@ export default function BookingPage() {
     [seats, selectedSeatCode]
   );
 
+  const hasActiveFilters =
+    zoneFilter !== 'ALL' || amenityFilter !== 'all' || onlyAvailable || searchCode.trim() !== '';
+
+  const resetFilters = () => {
+    setZoneFilter('ALL');
+    setAmenityFilter('all');
+    setOnlyAvailable(false);
+    setSearchCode('');
+  };
+
   const sendCameraCmd = useCallback((type, extra = {}) => {
     setViewMode('3d');
     setCameraCommand({ type, ...extra, ts: Date.now() });
   }, []);
 
-  // TRUE BROWSER FULLSCREEN API (phóng to thật 100% toàn màn hình cho cả 3D và 2D!)
+  // TRUE BROWSER FULLSCREEN API
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -230,7 +273,6 @@ export default function BookingPage() {
         setIsFullscreen(false);
       }
     } catch {
-      // Fallback CSS edge-to-edge nếu trình duyệt chặn Fullscreen API
       setIsFullscreen((v) => !v);
     }
   }, []);
@@ -247,14 +289,32 @@ export default function BookingPage() {
     [sendCameraCmd]
   );
 
+  const handleLocateSeatFromHistory = useCallback(
+    (code) => {
+      if (!code) return;
+      resetFilters();
+      setSelectedSeatCode(code);
+      if (viewMode === '3d') {
+        sendCameraCmd('focus_seat', { seatCode: code });
+      }
+      showToast(`Đã chọn vị trí ghế ${code}`, 'info', 2600);
+    },
+    [viewMode, sendCameraCmd, showToast]
+  );
+
   const handleSearchJump = (e) => {
     e.preventDefault();
     const q = searchCode.trim().toUpperCase();
     if (!q) return;
     const exact = seats.find((s) => s.code === q) || seats.find((s) => s.code.includes(q));
     if (exact) {
-      handleFocusSeat3D(exact.code);
-      showToast(`Đã zoom vào góc nhìn 3D ghế ${exact.code}`, 'info');
+      if (viewMode === '3d') {
+        handleFocusSeat3D(exact.code);
+        showToast(`Đã zoom vào góc nhìn 3D ghế ${exact.code}`, 'info');
+      } else {
+        setSelectedSeatCode(exact.code);
+        showToast(`Đã định vị ghế ${exact.code} trên sơ đồ 2D`, 'info');
+      }
     } else {
       showToast(`Không tìm thấy mã ghế "${q}"`, 'warning');
     }
@@ -349,9 +409,9 @@ export default function BookingPage() {
       setActiveBooking(null);
       if (res.data.penalty) setPenalty(res.data.penalty);
       showToast(
-        `Checkout thành công ghế ${completed.seatCode}! Tổng thời gian: ${formatHHMMSS(
+        `Checkout thành công ghế ${completed.seatCode}! Thời gian: ${formatHHMMSS(
           completed.durationSeconds
-        )} • Phí: ${formatVND(completed.totalFee)}. Bạn có thể đặt ghế mới ngay.`,
+        )} • Phí: ${formatVND(completed.totalFee)}.`,
         'success',
         6000
       );
@@ -364,195 +424,231 @@ export default function BookingPage() {
     }
   };
 
-  // Thanh Taskbar chế độ 3D/2D (tất cả nút chế độ ảnh 1 chuyển lên đây, to rõ dễ bấm, dùng chung cho cả Fullscreen!)
-  const renderMapTaskbar = (compact = false) => (
-    <div
-      className={`shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 ${
-        compact ? 'rounded-2xl border shadow-lg px-3.5 py-2.5' : ''
-      }`}
-    >
-      <div className="max-w-[1680px] mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: Tất cả nút chế độ 3D (chuyển từ trong hình lên Taskbar!) + 3D/2D + Fullscreen */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Chuyển 3D / 2D */}
-          <div className="inline-flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+  // Unified flat monochrome toolbar (3 calm logical groups: View | Zones | Filters & Search)
+  const renderMapTaskbar = () => (
+    <div className="shrink-0 bg-white dark:bg-[#111113] border-b border-zinc-200 dark:border-zinc-800/90">
+      <div className="max-w-[1680px] mx-auto px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2.5">
+        {/* Group 1: View Mode (3D/2D) + 3D Camera Controls + Fullscreen */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Flat Segmented Switch 3D / 2D */}
+          <div className="inline-flex h-8 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
             <button
               type="button"
               onClick={() => setViewMode('3d')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 rounded-md text-xs font-semibold transition-[background-color,color] duration-150 cursor-pointer ${
                 viewMode === '3d'
-                  ? 'bg-ptit text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
               }`}
             >
-              <Box className="w-4 h-4" />
+              <Box className="w-3.5 h-3.5" />
               3D
             </button>
             <button
               type="button"
               onClick={() => setViewMode('2d')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 rounded-md text-xs font-semibold transition-[background-color,color] duration-150 cursor-pointer ${
                 viewMode === '2d'
-                  ? 'bg-ptit text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
               }`}
             >
-              <Grid2x2 className="w-4 h-4" />
+              <Grid2x2 className="w-3.5 h-3.5" />
               2D
             </button>
           </div>
 
-          {/* Các nút chế độ 3D từ Ảnh 1 nay nằm gọn & to rõ trên Taskbar */}
           {viewMode === '3d' && (
             <>
+              <div className="hidden sm:block w-px h-4 bg-zinc-200 dark:bg-zinc-800 mx-0.5" />
+
               <button
                 type="button"
                 onClick={() => sendCameraCmd('overview')}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer ${
                   cameraMode === 'overview'
-                    ? 'bg-ptit text-white border-ptit shadow-xs'
-                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
+                    ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100 font-semibold'
+                    : 'bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800'
                 }`}
               >
-                <RotateCcw className="w-4 h-4" />
-                Toàn cảnh 3D
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Toàn cảnh</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => sendCameraCmd('fps')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition cursor-pointer ${
+                className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer ${
                   cameraMode === 'fps_walk'
-                    ? 'bg-sky-600 text-white border-sky-500 shadow-sm'
-                    : 'bg-slate-900 hover:bg-sky-700 dark:bg-sky-600 dark:hover:bg-sky-500 text-white border-slate-800 dark:border-sky-500'
+                    ? 'bg-ptit text-white border-ptit font-semibold'
+                    : 'bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border-zinc-200 dark:border-zinc-800'
                 }`}
               >
-                <Gamepad2 className="w-4 h-4" />
-                Chế độ di chuyển FPS
+                <Gamepad2 className="w-3.5 h-3.5" />
+                <span>Đi bộ FPS</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowLabels((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer ${
                   showLabels
-                    ? 'bg-slate-800 text-white border-slate-700 dark:bg-slate-200 dark:text-slate-900'
-                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                    ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 border-zinc-300 dark:border-zinc-700 font-semibold'
+                    : 'bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800'
                 }`}
+                title={showLabels ? 'Ẩn nhãn khu vực 3D' : 'Hiện nhãn khu vực 3D'}
               >
-                <Layers className="w-4 h-4" />
-                {showLabels ? 'Ẩn nhãn' : 'Hiện nhãn'}
+                <Layers className="w-3.5 h-3.5" />
+                <span>{showLabels ? 'Đang hiện nhãn' : 'Hiện nhãn'}</span>
               </button>
 
-              <div className="inline-flex items-center gap-1">
+              <div className="inline-flex h-8 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#18181B] divide-x divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => sendCameraCmd('zoom_in')}
                   title="Phóng to 3D"
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                  className="w-8 h-full inline-flex items-center justify-center text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:text-white dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                 >
-                  <ZoomIn className="w-4 h-4" />
+                  <ZoomIn className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => sendCameraCmd('zoom_out')}
                   title="Thu nhỏ 3D"
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                  className="w-8 h-full inline-flex items-center justify-center text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:text-white dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                 >
-                  <ZoomOut className="w-4 h-4" />
+                  <ZoomOut className="w-3.5 h-3.5" />
                 </button>
               </div>
             </>
           )}
 
-          {/* Nút Phóng to Toàn màn hình THẬT (100% màn hình) cho cả 2D và 3D! */}
           <button
             type="button"
             onClick={toggleFullscreen}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
-              isFullscreen
-                ? 'bg-ptit text-white border-ptit'
-                : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-            }`}
+            className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 transition-[background-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer"
             title={isFullscreen ? 'Thu nhỏ màn hình (ESC)' : 'Phóng to toàn màn hình 2D/3D'}
           >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Expand className="w-4 h-4" />}
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Expand className="w-3.5 h-3.5" />}
             <span>{isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}</span>
           </button>
         </div>
 
-        {/* Right: Bộ lọc khu vực + Tìm mã ghế */}
+        {/* Group 2 & 3: Zone Segmented Tabs + Quick Filters + Search */}
         <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-          {ZONE_FILTERS.map((zf) => (
-            <button
-              key={zf.key}
-              type="button"
-              onClick={() => setZoneFilter(zf.key)}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                zoneFilter === zf.key
-                  ? 'bg-ptit text-white shadow-xs'
-                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
-              }`}
-            >
-              {zf.label}
-            </button>
-          ))}
+          {/* Zone Segmented Strip */}
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+            {ZONE_FILTERS.map((zf) => {
+              const active = zoneFilter === zf.key;
+              return (
+                <button
+                  key={zf.key}
+                  type="button"
+                  onClick={() => setZoneFilter(zf.key)}
+                  className={`h-7 px-2.5 rounded-md text-xs transition-[background-color,color] duration-150 cursor-pointer inline-flex items-center gap-1 tabular-nums ${
+                    active
+                      ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 font-semibold border border-zinc-200/80 dark:border-zinc-700'
+                      : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100 font-medium'
+                  }`}
+                >
+                  <span>{zf.label}</span>
+                  <span className="text-[10.5px] opacity-55">{zf.count}</span>
+                </button>
+              );
+            })}
+          </div>
 
+          <div className="hidden xl:block w-px h-4 bg-zinc-200 dark:bg-zinc-800 mx-0.5" />
+
+          {/* Amenity & Availability Toggles (unified neutral tone) */}
           <button
             type="button"
             onClick={() => setAmenityFilter((v) => (v === 'pc' ? 'all' : 'pc'))}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+            className={`h-8 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer ${
               amenityFilter === 'pc'
-                ? 'bg-sky-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100 font-semibold'
+                : 'bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800'
             }`}
           >
             <Monitor className="w-3.5 h-3.5" />
-            PC
+            <span>PC</span>
           </button>
 
           <button
             type="button"
             onClick={() => setAmenityFilter((v) => (v === 'window' ? 'all' : 'window'))}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+            className={`h-8 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer ${
               amenityFilter === 'window'
-                ? 'bg-purple-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100 font-semibold'
+                : 'bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800'
             }`}
           >
             <SunMedium className="w-3.5 h-3.5" />
-            Cửa sổ
+            <span>Cửa sổ</span>
           </button>
 
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none px-1.5">
-            <input
-              type="checkbox"
-              checked={onlyAvailable}
-              onChange={(e) => setOnlyAvailable(e.target.checked)}
-              className="sr-only peer"
+          <button
+            type="button"
+            onClick={() => setOnlyAvailable((v) => !v)}
+            className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer ${
+              onlyAvailable
+                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100 font-semibold'
+                : 'bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                onlyAvailable ? 'bg-emerald-400 dark:bg-emerald-600' : 'bg-emerald-600'
+              }`}
             />
-            <div className="w-8 h-4 bg-slate-200 dark:bg-slate-700 rounded-full peer peer-checked:bg-emerald-600 relative transition after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:after:translate-x-4" />
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Trống</span>
-          </label>
+            <span>Chỉ trống</span>
+          </button>
 
+          {/* Search Input with "/" Shortcut Hint & Clear Button */}
           <form onSubmit={handleSearchJump} className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchCode}
               onChange={(e) => setSearchCode(e.target.value)}
-              placeholder="Tìm ghế..."
-              className="w-32 sm:w-36 pl-8 pr-2.5 py-1.5 rounded-xl text-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-ptit"
+              placeholder="Tìm mã ghế..."
+              className="h-8 w-32 sm:w-40 pl-8 pr-7 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:bg-white dark:focus:bg-[#18181B] focus:border-zinc-400 dark:focus:border-zinc-600 transition-colors"
             />
+            {searchCode ? (
+              <button
+                type="button"
+                onClick={() => setSearchCode('')}
+                aria-label="Xóa tìm kiếm"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-mono text-zinc-400 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                /
+              </kbd>
+            )}
           </form>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="h-8 px-2 rounded-lg text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              title="Xóa tất cả bộ lọc"
+            >
+              Đặt lại
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => syncAll()}
-            title="Làm mới trạng thái"
-            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+            title="Làm mới trạng thái ghế"
+            className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 transition-[background-color,transform] duration-150 active:scale-[0.96] cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
@@ -560,8 +656,8 @@ export default function BookingPage() {
   );
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950">
-      {/* Row 1: Top Navbar (Ẩn khi Fullscreen) */}
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[#F7F7F8] dark:bg-[#09090B]">
+      {/* Row 1: Top Monochrome Header */}
       {!isFullscreen && (
         <Navbar
           stats={stats}
@@ -572,27 +668,27 @@ export default function BookingPage() {
         />
       )}
 
-      {/* Row 2: Unified Large Taskbar chứa toàn bộ nút chế độ 3D/2D + Fullscreen + Bộ lọc */}
-      {!isFullscreen && renderMapTaskbar(false)}
+      {/* Row 2: Unified Flat Control Bar */}
+      {!isFullscreen && renderMapTaskbar()}
 
-      {/* Row 3: Main Split */}
-      <main className="flex-1 min-h-0 max-w-[1680px] w-full mx-auto p-3 flex flex-col lg:flex-row gap-3.5 lg:overflow-hidden">
-        {/* LEFT: Full-Height 3D / 2D Stage — Đích phóng to Toàn Màn Hình thật 100% edge-to-edge! */}
+      {/* Row 3: Main Stage + Inspector Sidebar */}
+      <main className="flex-1 min-h-0 max-w-[1680px] w-full mx-auto p-3 flex flex-col lg:flex-row gap-3 lg:overflow-hidden">
+        {/* LEFT: 3D / 2D Stage */}
         <div
           ref={mapStageRef}
           className={
             isFullscreen
-              ? 'fixed inset-0 z-50 w-screen h-screen bg-slate-950 flex flex-col'
+              ? 'fixed inset-0 z-50 w-screen h-screen bg-[#09090B] flex flex-col'
               : 'flex-1 min-w-0 min-h-[440px] lg:min-h-0 flex flex-col relative'
           }
         >
-          {/* Thanh nổi siêu gọn góc trên phải CHỈ hiện khi đang Toàn màn hình (không chiếm không gian) */}
+          {/* Minimal Floating Dock when Fullscreen */}
           {isFullscreen && (
-            <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5 bg-slate-950/80 hover:bg-slate-950/95 backdrop-blur-md px-2 py-1.5 rounded-xl border border-white/15 shadow-xl transition">
+            <div className="absolute top-3 right-3 z-30 flex items-center gap-1 bg-zinc-950/90 backdrop-blur-md p-1 rounded-xl border border-zinc-800">
               <button
                 type="button"
                 onClick={() => setViewMode((v) => (v === '3d' ? '2d' : '3d'))}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                className="h-7 px-2.5 rounded-lg text-zinc-200 hover:bg-zinc-800 text-xs font-medium transition-colors cursor-pointer"
               >
                 {viewMode === '3d' ? 'Sang 2D' : 'Sang 3D'}
               </button>
@@ -601,35 +697,36 @@ export default function BookingPage() {
                   <button
                     type="button"
                     onClick={() => sendCameraCmd('overview')}
-                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+                    className="h-7 px-2.5 rounded-lg text-zinc-200 hover:bg-zinc-800 text-xs font-medium transition-colors cursor-pointer"
                   >
                     Toàn cảnh
                   </button>
                   <button
                     type="button"
                     onClick={() => sendCameraCmd('fps')}
-                    className="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                    className="h-7 px-2.5 rounded-lg text-zinc-200 hover:bg-zinc-800 text-xs font-medium transition-colors cursor-pointer"
                   >
-                    FPS
+                    Đi bộ FPS
                   </button>
                 </>
               )}
+              <div className="w-px h-4 bg-zinc-800 mx-0.5" />
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-ptit hover:bg-ptit-dark text-white text-xs font-bold cursor-pointer"
+                className="h-7 inline-flex items-center gap-1 px-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <Minimize2 className="w-3.5 h-3.5" />
-                Thoát toàn màn hình
+                Thoát
               </button>
             </div>
           )}
 
           <div className="flex-1 min-w-0 min-h-0">
             {loadingMap ? (
-              <div className="w-full h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center gap-2 text-sm text-slate-500">
-                <div className="w-8 h-8 rounded-full border-4 border-ptit border-t-transparent animate-spin" />
-                Đang dựng không gian 3D SEATPTIT (148 chỗ ngồi)...
+              <div className="w-full h-full rounded-xl bg-white dark:bg-[#111113] border border-zinc-200 dark:border-zinc-800 flex flex-col items-center justify-center gap-2.5 text-xs text-zinc-500">
+                <div className="w-6 h-6 rounded-full border-2 border-zinc-300 dark:border-zinc-700 border-t-zinc-900 dark:border-t-zinc-100 animate-spin" />
+                <span>Đang tải sơ đồ thư viện SEATPTIT (148 chỗ ngồi)...</span>
               </div>
             ) : viewMode === '3d' ? (
               <SeatMap3D
@@ -657,9 +754,9 @@ export default function BookingPage() {
           </div>
         </div>
 
-        {/* RIGHT: Wider, Clearer, Illustrated Seat Detail Sidebar */}
+        {/* RIGHT: Crisp Structured Seat Inspector Sidebar */}
         {!isFullscreen && (
-          <aside className="w-full lg:w-[390px] xl:w-[420px] shrink-0 lg:overflow-y-auto lg:pr-0.5">
+          <aside className="w-full lg:w-[368px] xl:w-[392px] shrink-0 lg:overflow-y-auto lg:pr-0.5">
             <SessionSidebar
               selectedSeat={selectedSeat}
               activeBooking={activeBooking}
@@ -689,28 +786,29 @@ export default function BookingPage() {
         onCancelHold={handleCancelHold}
       />
 
-      {/* Modal 2: Quy tắc phạt & Tiến độ vi phạm */}
+      {/* Modal 2: Quy tắc phạt & Tiến độ vi phạm (Flat Monochrome) */}
       {penaltyModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 backdrop-blur-[2px] p-3 sm:p-4 animate-ui-fade"
           onClick={(e) => {
             if (e.target === e.currentTarget) setPenaltyModalOpen(false);
           }}
         >
-          <div className="bg-white dark:bg-slate-900 max-w-lg w-full rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-900 text-white dark:bg-slate-800 flex items-center justify-between">
+          <div className="bg-white dark:bg-[#111113] max-w-lg w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden animate-ui-modal">
+            <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-amber-400" />
-                <h3 className="font-extrabold text-sm sm:text-base">
+                <ShieldAlert className="w-4 h-4 text-zinc-700 dark:text-zinc-300" />
+                <h3 className="font-bold text-sm text-zinc-950 dark:text-zinc-50">
                   Quy tắc chống giữ chỗ không thanh toán
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setPenaltyModalOpen(false)}
-                className="p-1 rounded-lg hover:bg-white/15 cursor-pointer"
+                className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                aria-label="Đóng"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-4 max-h-[80vh] overflow-y-auto">
@@ -720,74 +818,13 @@ export default function BookingPage() {
         </div>
       )}
 
-      {/* Modal 3: Lịch sử đặt chỗ gần đây */}
-      {historyModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setHistoryModalOpen(false);
-          }}
-        >
-          <div className="bg-white dark:bg-slate-900 max-w-lg w-full rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-900 text-white dark:bg-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <History className="w-5 h-5 text-rose-400" />
-                <h3 className="font-extrabold text-sm sm:text-base">
-                  Lịch sử đặt chỗ gần đây ({history.length} lượt)
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHistoryModalOpen(false)}
-                className="p-1 rounded-lg hover:bg-white/15 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-4 max-h-[75vh] overflow-y-auto space-y-2">
-              {history.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
-                  Bạn chưa có lượt đặt chỗ nào.
-                </p>
-              ) : (
-                history.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <div className="font-bold text-slate-900 dark:text-white">
-                        Ghế {item.seatCode}{' '}
-                        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                          • {item.holdStartedAtVn}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        {item.status === 'completed'
-                          ? `Ngồi ${formatHHMMSS(item.durationSeconds)} • ${formatVND(item.totalFee)}`
-                          : item.seatZoneName}
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 ${
-                        item.status === 'completed'
-                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                          : item.status === 'active'
-                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
-                          : item.status === 'pending_payment'
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                          : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {getBookingStatusLabel(item.status)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Drawer 3: Lịch sử đặt chỗ dạng Timeline có thống kê, bộ lọc & tìm kiếm */}
+      <BookingHistoryDrawer
+        open={historyModalOpen}
+        history={history}
+        onClose={() => setHistoryModalOpen(false)}
+        onLocateSeat={handleLocateSeatFromHistory}
+      />
     </div>
   );
 }
