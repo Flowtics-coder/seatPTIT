@@ -5,6 +5,10 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Lock, DoorOpen, Gamepad2, Eye, Compass } from 'lucide-react';
 import { formatVND, getStatusLabel } from '../utils/format.js';
 import {
@@ -14,8 +18,19 @@ import {
   createPlasterWallTexture,
   createAcousticPanelTexture,
   createCampusLawnTexture,
+  createPlazaPavingTextures,
+  createAsphaltRoadTexture,
+  createBuildingFacadeTextures,
+  createSignboardTexture,
+  createFoliageClusterTexture,
+  createBarkTextures,
+  createCarpetTextures,
+  createWelcomeMatTexture,
+  createPowerOutletTopTexture,
   createContactShadowTexture,
   createSunbeamFloorTexture,
+  createVolumetricGodRayTexture,
+  createDustMoteTexture,
   createSkyDomeTexture,
   createMonitorScreenTexture,
   createWallArtTexture,
@@ -25,8 +40,32 @@ import {
   buildSculptedChair,
   buildOpenableLocker,
   buildDetailedBookshelf,
-  createInstancedBooksMesh,
   buildBotanicalPlant,
+  buildArchitecturalEntranceDoors,
+  buildOrganicTree,
+  buildCampusBuilding,
+  buildUtilityPolesAndWires,
+  buildStreetSign,
+  buildCampusVendingAndBin,
+  buildCampusBench,
+  buildStreetLamp,
+  buildHedgePlanter,
+  buildParkedBike,
+  buildParkedCar,
+  buildWallClock,
+  buildExitSign,
+  buildFireExtinguisher,
+  buildCeilingDiffuserAndWifi,
+  buildDeskBook,
+  buildDeskPen,
+  buildDeskEraser,
+  buildDeskWaterCup,
+  buildMiniDeskPlant,
+  buildStudentBackpack,
+  buildSpiralNotebook,
+  buildLoosePapers,
+  buildDeskRuler,
+  buildDeskCompass,
   buildStudyPropCluster,
   resolvePlayerCollisions,
 } from '../utils/threeHelpers.js';
@@ -656,9 +695,39 @@ export default function SeatMap3D({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isDarkInit ? 0.84 : 0.9;
+    renderer.toneMappingExposure = isDarkInit ? 0.92 : 0.9;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+
+    // Next-gen MSAA Post-Processing Pipeline (high threshold 1.45 -> ONLY real lamps/LEDs bloom, tables NEVER blow out!)
+    let composer = null;
+    let bloomPass = null;
+    let msaaRT = null;
+    try {
+      const pixelRatio = renderer.getPixelRatio();
+      msaaRT = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(width * pixelRatio)),
+        Math.max(1, Math.floor(height * pixelRatio)),
+        {
+          type: THREE.HalfFloatType,
+          samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+        }
+      );
+      composer = new EffectComposer(renderer, msaaRT);
+      composer.setPixelRatio(pixelRatio);
+      composer.setSize(width, height);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        isDarkInit ? 0.22 : 0.14,
+        0.45,
+        1.45
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    } catch {
+      composer = null;
+    }
 
     const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     threeRef.current.maxAniso = maxAniso;
@@ -667,7 +736,7 @@ export default function SeatMap3D({
     const roomEnv = new RoomEnvironment();
     const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = isDarkInit ? 0.28 : 0.4;
+    scene.environmentIntensity = isDarkInit ? 0.36 : 0.4;
     roomEnv.dispose();
     pmremGenerator.dispose();
 
@@ -733,15 +802,15 @@ export default function SeatMap3D({
     skyDome.frustumCulled = false;
     scene.add(skyDome);
 
-    // 2. ARCHITECTURAL WARM LIGHTING RIG
+    // 2. ARCHITECTURAL WARM LIGHTING RIG (balanced cozy evening illumination — zero blown-out highlights!)
     const hemiLight = new THREE.HemisphereLight(
-      isDarkInit ? 0x5c7094 : 0xfff5e6,
-      isDarkInit ? 0x161d2c : 0x9c8469,
-      isDarkInit ? 0.42 : 0.54
+      isDarkInit ? 0x7690bd : 0xfff5e6,
+      isDarkInit ? 0x2a241d : 0x9c8469,
+      isDarkInit ? 0.54 : 0.54
     );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(isDarkInit ? 0x8fb5eb : 0xffe0b8, isDarkInit ? 0.4 : 1.05);
+    const sunLight = new THREE.DirectionalLight(isDarkInit ? 0x8fb0e0 : 0xffe2bc, isDarkInit ? 0.44 : 1.02);
     sunLight.position.set(16, 28, 34);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.width = 2048;
@@ -757,68 +826,112 @@ export default function SeatMap3D({
     sunLight.shadow.radius = 2.5;
     scene.add(sunLight);
 
-    // Subtle cool sky fill light from opposite side for soft three-point architectural modeling
-    const fillLight = new THREE.DirectionalLight(isDarkInit ? 0x3b4d70 : 0xcce3ff, isDarkInit ? 0.16 : 0.24);
+    // Cool/warm bounce fill light for three-point cinematic depth
+    const fillLight = new THREE.DirectionalLight(isDarkInit ? 0x556a92 : 0xcce3ff, isDarkInit ? 0.22 : 0.24);
     fillLight.position.set(-22, 18, -24);
     scene.add(fillLight);
 
-    // Warm interior pendant pool lights
+    // 9 balanced warm tungsten ceiling pendant pool lights (realistic falloff, no overlapping glare!)
     const warmLamps = [
-      [-12, 4.15, 3.0],
-      [1, 4.15, 3.0],
-      [-7, 4.15, -7.8],
-      [13, 4.15, -7.5],
-      [11, 4.15, 9.0],
+      [-14, 3.55, -8.5],
+      [0, 3.55, -9.5],
+      [14, 3.55, -8.0],
+      [-12, 3.55, 2.5],
+      [0, 3.55, 2.5],
+      [13, 3.55, 2.5],
+      [-11, 3.55, 10.5],
+      [1, 3.55, 10.5],
+      [12.5, 3.55, 10.5],
     ].map(([lx, ly, lz]) => {
-      const pl = new THREE.PointLight(0xffcf94, isDarkInit ? 1.85 : 0.48, 28, 1.55);
+      const pl = new THREE.PointLight(0xffd29a, isDarkInit ? 1.25 : 0.26, 22, 1.85);
       pl.position.set(lx, ly, lz);
       scene.add(pl);
       return pl;
     });
 
-    // 3. SQUARE OUTER CAMPUS COURTYARD (92m x 92m with realistic lawn texture & pathways!)
+    // 3. MULTI-LAYERED REALISTIC PTIT CAMPUS WORLD & 360° CITY SKYLINE HORIZON
+    // 3A. Seamless infinite horizon ground (eliminates floating-box illusion completely!)
     const campusLawnMat = new THREE.MeshStandardMaterial({
       map: createCampusLawnTexture(isDarkInit, maxAniso),
       roughness: 0.94,
     });
-    const squareCampus = new THREE.Mesh(new THREE.BoxGeometry(92, 0.7, 92), campusLawnMat);
-    squareCampus.position.set(0, -0.39, 0);
-    squareCampus.receiveShadow = true;
-    squareCampus.frustumCulled = false;
-    scene.add(squareCampus);
+    const infiniteGround = new THREE.Mesh(new THREE.CircleGeometry(185, 64), campusLawnMat);
+    infiniteGround.rotation.x = -Math.PI / 2;
+    infiniteGround.position.y = -0.14;
+    infiniteGround.receiveShadow = true;
+    infiniteGround.frustumCulled = false;
+    scene.add(infiniteGround);
 
-    const borderMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x263042 : 0xb5aea2,
-      roughness: 0.88,
-    });
-    [
-      [92.8, 0.9, 0, -46.2],
-      [92.8, 0.9, 0, 46.2],
-      [0.9, 92.8, -46.2, 0],
-      [0.9, 92.8, 46.2, 0],
-    ].forEach(([w, d, x, z]) => {
-      const e = new THREE.Mesh(new THREE.BoxGeometry(w, 0.85, d), borderMat);
-      e.position.set(x, -0.35, z);
-      scene.add(e);
-    });
-
+    // Granite architectural plaza paving surrounding the library & front promenade
+    const plazaTexSet = createPlazaPavingTextures(isDarkInit, maxAniso);
     const terraceMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x252f42 : 0xd0c7b8,
-      roughness: 0.86,
+      map: plazaTexSet.map,
+      bumpMap: plazaTexSet.bumpMap,
+      bumpScale: 0.012,
+      roughness: 0.84,
     });
-    const terrace = new THREE.Mesh(new THREE.BoxGeometry(46, 0.12, 34), terraceMat);
-    terrace.position.set(0, -0.07, 0);
+    const terrace = new THREE.Mesh(new THREE.BoxGeometry(50, 0.14, 42), terraceMat);
+    terrace.position.set(0, -0.075, 4.5);
     terrace.receiveShadow = true;
+    terrace.frustumCulled = false;
     scene.add(terrace);
 
-    // Stone entrance walkway outside CỬA RA VÀO (+Z)
-    const walkway = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.05, 16), terraceMat);
-    walkway.position.set(16.2, -0.03, 24.5);
+    const borderMat = new THREE.MeshStandardMaterial({
+      color: isDarkInit ? 0x334155 : 0xb8b0a2,
+      roughness: 0.84,
+    });
+
+    // Paved pedestrian walkway connecting CỬA RA VÀO (+Z) straight to the avenue crosswalk
+    const walkway = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.08, 12), terraceMat);
+    walkway.position.set(16.2, -0.035, 22.0);
     walkway.receiveShadow = true;
     scene.add(walkway);
 
-    // Lush multi-canopy outdoor campus trees & architectural buildings outside CỬA SỔ
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x52341e, roughness: 0.92 });
+    // 3B. Realistic Campus Avenue (Asphalt Road + Curbs + Zebra Crosswalk + Sidewalk)
+    const asphaltMat = new THREE.MeshStandardMaterial({
+      map: createAsphaltRoadTexture(isDarkInit, maxAniso),
+      roughness: 0.88,
+      metalness: 0.04,
+    });
+    const avenueRoad = new THREE.Mesh(new THREE.BoxGeometry(62, 0.06, 8.2), asphaltMat);
+    avenueRoad.position.set(0, -0.09, 30.2);
+    avenueRoad.receiveShadow = true;
+    avenueRoad.frustumCulled = false;
+    scene.add(avenueRoad);
+
+    // Opposite sidewalk & raised granite curbs along both sides of avenue
+    const farSidewalk = new THREE.Mesh(new THREE.BoxGeometry(62, 0.14, 4.2), terraceMat);
+    farSidewalk.position.set(0, -0.07, 36.4);
+    farSidewalk.receiveShadow = true;
+    scene.add(farSidewalk);
+    [25.9, 34.4].forEach((cz) => {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(62, 0.18, 0.28), borderMat);
+      curb.position.set(0, -0.02, cz);
+      scene.add(curb);
+    });
+
+    // Crisp white zebra crosswalk right outside CỬA RA VÀO (x = 16.2)
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: isDarkInit ? 0xb8c4d4 : 0xf8fafc,
+      roughness: 0.78,
+    });
+    for (let zi = -3; zi <= 3; zi += 1) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.015, 6.6), stripeMat);
+      bar.position.set(16.2 + zi * 0.92, -0.052, 30.2);
+      scene.add(bar);
+    }
+
+    // 3C. Foreground Courtyard Micro-Details visible directly through panoramic CỬA SỔ!
+    const outdoorWoodMat = new THREE.MeshStandardMaterial({ color: 0x9c6b43, roughness: 0.72 });
+    const outdoorSteelMat = new THREE.MeshStandardMaterial({ color: 0x28303c, metalness: 0.68, roughness: 0.34 });
+    const outdoorChromeMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.22 });
+    const barkTex = createBarkTextures(maxAniso);
+    const trunkMat = new THREE.MeshStandardMaterial({
+      map: barkTex.map,
+      bumpMap: barkTex.bumpMap,
+      bumpScale: 0.03,
+      roughness: 0.94,
+    });
     const leafMat1 = new THREE.MeshStandardMaterial({
       color: 0x2b6247,
       roughness: 0.82,
@@ -829,68 +942,286 @@ export default function SeatMap3D({
       roughness: 0.8,
       side: THREE.DoubleSide,
     });
-    const outdoorLeaf1 = new THREE.MeshStandardMaterial({ color: 0x2c6345, roughness: 0.9 });
-    const outdoorLeaf2 = new THREE.MeshStandardMaterial({ color: 0x438057, roughness: 0.88 });
+
+    // Real alpha-tested painted leafy branch & hedge textures (goodbye smooth balloon spheres!)
+    const leafCardGreen = new THREE.MeshStandardMaterial({
+      map: createFoliageClusterTexture('green'),
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 0.78,
+    });
+    const leafCardSunlit = new THREE.MeshStandardMaterial({
+      map: createFoliageClusterTexture('sunlit'),
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 0.76,
+    });
+    const leafCardBlossom = new THREE.MeshStandardMaterial({
+      map: createFoliageClusterTexture('blossom'),
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 0.76,
+    });
+    const hedgeCardMat = new THREE.MeshStandardMaterial({
+      map: createFoliageClusterTexture('hedge'),
+      alphaTest: 0.4,
+      side: THREE.DoubleSide,
+      roughness: 0.82,
+    });
+
+    // Sculpted stone-planter leafy boxwood hedges right outside panoramic CỬA SỔ
+    [-14.2, -5.9, 2.4].forEach((hx) => {
+      const hp = buildHedgePlanter({
+        stoneMat: borderMat,
+        hedgeCardMat,
+        length: 5.8,
+      });
+      hp.position.set(hx, 0, 16.0);
+      scene.add(hp);
+    });
+
+    // Concrete utility poles + yellow-black safety wrap + crossarms + sagging overhead power cables!
+    const utilityRig = buildUtilityPolesAndWires({
+      poles: [
+        { x: -21.5, z: 35.1 },
+        { x: -5.5, z: 35.1 },
+        { x: 10.5, z: 35.1 },
+        { x: 23.5, z: 35.1 },
+      ],
+      concreteMat: borderMat,
+      steelMat: outdoorSteelMat,
+    });
+    scene.add(utilityRig);
+
+    // Authentic Vietnamese campus traffic & directional street signboards (P.130 Cấm dừng xe và đỗ xe!)
+    const signNoStopLeft = buildStreetSign({ kind: 'no_stopping', poleMat: outdoorChromeMat });
+    signNoStopLeft.position.set(-11.6, 0, 24.9);
+    signNoStopLeft.rotation.y = Math.PI - 0.12;
+    const signNoStopRight = buildStreetSign({ kind: 'no_stopping', poleMat: outdoorChromeMat });
+    signNoStopRight.position.set(3.2, 0, 24.9);
+    signNoStopRight.rotation.y = Math.PI + 0.14;
+    const signDir = buildStreetSign({ kind: 'direction', poleMat: outdoorChromeMat });
+    signDir.position.set(-4.2, 0, 25.0);
+    signDir.rotation.y = Math.PI + 0.15;
+    const signPark = buildStreetSign({ kind: 'parking', poleMat: outdoorChromeMat });
+    signPark.position.set(8.3, 0, 19.2);
+    signPark.rotation.y = Math.PI - 0.18;
+    scene.add(signNoStopLeft, signNoStopRight, signDir, signPark);
+
+    // Illuminated campus drink vending machine + twin stainless recycling bin on plaza sidewalk
+    const vendingRig = buildCampusVendingAndBin({
+      steelMat: outdoorSteelMat,
+      chromeMat: outdoorChromeMat,
+      isDark: isDarkInit,
+    });
+    vendingRig.group.position.set(-20.6, 0, 19.2);
+    vendingRig.group.rotation.y = Math.PI * 0.45;
+    scene.add(vendingRig.group);
+    const vendingDispMat = vendingRig.dispMat;
+
+    // Architectural wooden & steel campus courtyard benches
     [
-      [-20.5, 22.5], [-12.5, 24.5], [-5.2, 22.2], [1.8, 25.0], [9.2, 22.8], [21.5, 23.5],
-      [-29, 11], [-29, -11], [29, 10], [29, -12], [-16, -24], [11, -24],
-    ].forEach(([tx, tz], idx) => {
-      const tg = new THREE.Group();
-      const h = 2.7 + (idx % 3) * 0.55;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.27, h, 8), trunkMat);
-      trunk.position.y = h / 2;
-      trunk.castShadow = true;
-      const c1 = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(1.55 + (idx % 2) * 0.35, 2),
-        idx % 2 === 0 ? outdoorLeaf1 : outdoorLeaf2
-      );
-      c1.position.set(0, h + 1.05, 0);
-      c1.scale.set(1.12, 0.88, 1.05);
-      c1.castShadow = true;
-      const c2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 2), outdoorLeaf2);
-      c2.position.set(0.76, h + 0.55, 0.45);
-      c2.scale.set(1.05, 0.85, 1.0);
-      const c3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 2), outdoorLeaf1);
-      c3.position.set(-0.68, h + 0.65, -0.35);
-      tg.add(trunk, c1, c2, c3);
-      tg.position.set(tx, 0, tz);
+      { x: -11.5, z: 18.8, rotY: 0 },
+      { x: -2.2, z: 18.8, rotY: 0 },
+      { x: 6.2, z: 18.8, rotY: 0 },
+      { x: -12.0, z: 36.2, rotY: Math.PI },
+      { x: 4.5, z: 36.2, rotY: Math.PI },
+    ].forEach((b) => {
+      const bench = buildCampusBench({ woodMat: outdoorWoodMat, steelMat: outdoorSteelMat });
+      bench.position.set(b.x, 0, b.z);
+      bench.rotation.y = b.rotY;
+      scene.add(bench);
+    });
+
+    // Student bicycle parking rack with 3 parked bicycles outside CỬA SỔ / Receptionist plaza
+    const rackBase = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.05, 0.45), outdoorSteelMat);
+    rackBase.position.set(10.8, 0.025, 19.2);
+    scene.add(rackBase);
+    [
+      { x: 9.8, col: 0xdc2626, rot: 1.52 },
+      { x: 10.75, col: 0x2563eb, rot: 1.62 },
+      { x: 11.7, col: 0x059669, rot: 1.48 },
+    ].forEach((bk) => {
+      const bike = buildParkedBike({ frameColor: bk.col, steelMat: outdoorSteelMat });
+      bike.position.set(bk.x, 0, 19.2);
+      bike.rotation.y = bk.rot;
+      scene.add(bike);
+    });
+
+    // Sleek parked sedans with mirrors, grilles & Vietnamese license plates along campus avenue!
+    const carGlassMat = new THREE.MeshPhysicalMaterial({ color: 0x1e293b, roughness: 0.1, metalness: 0.2 });
+    const carHeadLightMat = new THREE.MeshStandardMaterial({
+      color: 0xfff8dc,
+      emissive: 0xffe4a0,
+      emissiveIntensity: isDarkInit ? 1.8 : 0.1,
+    });
+    const carTailLightMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xdc2626,
+      emissiveIntensity: isDarkInit ? 1.5 : 0.15,
+    });
+    [
+      { x: -14.5, z: 32.5, rotY: 0, col: 0xe2e8f0, plate: '29A-686.88' },
+      { x: -3.2, z: 32.5, rotY: 0, col: 0x1e3a5f, plate: '30G-204.59' },
+      { x: 10.5, z: 28.0, rotY: Math.PI, col: 0x94a3b8, plate: '29H-512.09' },
+    ].forEach((car) => {
+      const c = buildParkedCar({
+        bodyColor: car.col,
+        glassMat: carGlassMat,
+        headLightMat: carHeadLightMat,
+        tailLightMat: carTailLightMat,
+        plateText: car.plate,
+      });
+      c.position.set(car.x, -0.055, car.z);
+      c.rotation.y = car.rotY;
+      scene.add(c);
+    });
+
+    // Architectural garden bollard lamps + tall 4.4m modern street lamps lining the avenue
+    const bollardGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xffefd0,
+      emissive: 0xffcf80,
+      emissiveIntensity: isDarkInit ? 1.8 : 0.12,
+      roughness: 0.2,
+    });
+    const bollardPoleMat = outdoorSteelMat;
+    [
+      [13.4, 17.6], [19.0, 17.6], [13.4, 22.8], [19.0, 22.8],
+    ].forEach(([bx, bz]) => {
+      const bg = new THREE.Group();
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.72, 12), bollardPoleMat);
+      post.position.y = 0.36;
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.14, 12), bollardGlowMat);
+      lens.position.y = 0.78;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.04, 12), bollardPoleMat);
+      cap.position.y = 0.87;
+      bg.add(post, lens, cap);
+      bg.position.set(bx, 0, bz);
+      scene.add(bg);
+    });
+
+    // Tall modern campus street lamps along both sides of the avenue
+    [
+      { x: -18, z: 24.8, rotY: -Math.PI / 2 },
+      { x: -6, z: 24.8, rotY: -Math.PI / 2 },
+      { x: 6, z: 24.8, rotY: -Math.PI / 2 },
+      { x: 22, z: 24.8, rotY: -Math.PI / 2 },
+      { x: -12, z: 35.6, rotY: Math.PI / 2 },
+      { x: 2, z: 35.6, rotY: Math.PI / 2 },
+      { x: 18, z: 35.6, rotY: Math.PI / 2 },
+    ].forEach((sl) => {
+      const lamp = buildStreetLamp({ poleMat: bollardPoleMat, glowMat: bollardGlowMat });
+      lamp.position.set(sl.x, 0, sl.z);
+      lamp.rotation.y = sl.rotY;
+      scene.add(lamp);
+    });
+
+    // Real alpha-tested leafy branch trees (rich silhouetted foliage + 3 Phượng vĩ blossom trees!)
+    [
+      { x: -22.5, z: 21.5, kind: 'green' },
+      { x: -15.5, z: 22.8, kind: 'blossom' },
+      { x: -8.2, z: 22.0, kind: 'sunlit' },
+      { x: 0.5, z: 22.6, kind: 'green' },
+      { x: 8.2, z: 23.0, kind: 'blossom' },
+      { x: 22.5, z: 22.5, kind: 'sunlit' },
+      { x: -21.5, z: 37.5, kind: 'green' },
+      { x: -9.5, z: 37.8, kind: 'sunlit' },
+      { x: 9.5, z: 37.8, kind: 'blossom' },
+      { x: 21.5, z: 37.5, kind: 'green' },
+      { x: -16, z: -23, kind: 'sunlit' },
+      { x: 12, z: -23, kind: 'green' },
+    ].forEach((tSpec, idx) => {
+      const leafCardMat =
+        tSpec.kind === 'blossom'
+          ? leafCardBlossom
+          : tSpec.kind === 'sunlit'
+          ? leafCardSunlit
+          : leafCardGreen;
+      const tg = buildOrganicTree({
+        trunkMat,
+        leafCardMat,
+        seed: idx,
+      });
+      tg.position.set(tSpec.x, 0, tSpec.z);
       scene.add(tg);
     });
 
-    const buildingMat = new THREE.MeshStandardMaterial({ color: isDarkInit ? 0x1a2333 : 0xdad3c6, roughness: 0.86 });
-    const buildingWinMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0xfde68a : 0x7cb6d9,
-      emissive: isDarkInit ? 0xd97706 : 0x000000,
-      emissiveIntensity: isDarkInit ? 0.55 : 0,
-      roughness: 0.3,
-      metalness: 0.25,
+    // 3D. Compact Enclosed U-Shaped PTIT Campus Courtyard with 3D Balcony Railings, AC Units & Entrance Canopy!
+    const facadeCreamTex = createBuildingFacadeTextures(isDarkInit, 'cream', maxAniso, {
+      repeatX: 3,
+      repeatY: 2,
     });
-    [
-      { x: -22, z: 39.5, w: 13.5, h: 10.2, d: 5.2 },
-      { x: -2, z: 40.5, w: 15.5, h: 12.6, d: 5.4 },
-      { x: 20, z: 39.5, w: 12.5, h: 9.0, d: 5.2 },
-    ].forEach((b) => {
-      const bm = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), buildingMat);
-      bm.position.set(b.x, b.h / 2, b.z);
-      const roofCap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.3, 0.35, b.d + 0.3), borderMat);
-      roofCap.position.set(b.x, b.h + 0.16, b.z);
-      scene.add(bm, roofCap);
-      for (let wy = 2.0; wy < b.h - 0.9; wy += 1.75) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(b.w - 1.6, 0.64, 0.12), buildingWinMat);
-        strip.position.set(b.x, wy, b.z - b.d / 2 - 0.03);
-        scene.add(strip);
-      }
+    const facadeTerraTex = createBuildingFacadeTextures(isDarkInit, 'terracotta', maxAniso, {
+      repeatX: 3,
+      repeatY: 1.5,
+    });
+    const facadeModernTex = createBuildingFacadeTextures(isDarkInit, 'modern', maxAniso, {
+      repeatX: 3,
+      repeatY: 1.5,
     });
 
-    // 4. INTERIOR HONED LIMESTONE / TERRAZZO TILED FLOOR (with bump + roughness + anisotropy!)
+    const makeFacadeMat = (texSet) =>
+      new THREE.MeshStandardMaterial({
+        map: texSet.map,
+        emissive: 0xffffff,
+        emissiveMap: texSet.emissiveMap,
+        emissiveIntensity: isDarkInit ? 1.05 : 0.0,
+        roughness: 0.62,
+        metalness: 0.14,
+      });
+
+    const facadeMats = {
+      cream: makeFacadeMat(facadeCreamTex),
+      terracotta: makeFacadeMat(facadeTerraTex),
+      modern: makeFacadeMat(facadeModernTex),
+    };
+    const buildingTrimMat = new THREE.MeshStandardMaterial({
+      color: isDarkInit ? 0x334155 : 0xe5dfd4,
+      roughness: 0.82,
+    });
+    const buildingRoofMat = new THREE.MeshStandardMaterial({
+      color: isDarkInit ? 0x1e293b : 0x64748b,
+      roughness: 0.86,
+    });
+
+    [
+      // Center flagship Tòa A2 (taller 24m tower + entrance glass canopy + balcony railings + AC units + telecom mast!)
+      { x: 0, z: 45, w: 50, h: 24.0, d: 11.5, style: 'cream', rotY: 0, banner: 'PTIT • TÒA NHÀ A2', bannerY: 16.0, canopy: true },
+      // 1 large continuous enclosing wing on the Left (-X)
+      { x: -31.5, z: 26, w: 13.5, h: 18.0, d: 49, style: 'terracotta', rotY: 0, banner: null, canopy: false },
+      // 1 large continuous enclosing wing on the Right (+X)
+      { x: 31.5, z: 26, w: 13.5, h: 18.0, d: 49, style: 'modern', rotY: 0, banner: null, canopy: false },
+      // Neat rear campus wing behind the library (-Z)
+      { x: 0, z: -34, w: 46, h: 15.0, d: 10.5, style: 'cream', rotY: Math.PI, banner: null, canopy: false },
+    ].forEach((b) => {
+      const bldg = buildCampusBuilding({
+        w: b.w,
+        h: b.h,
+        d: b.d,
+        facadeMat: facadeMats[b.style],
+        trimMat: buildingTrimMat,
+        roofMat: buildingRoofMat,
+        metalMat: outdoorSteelMat,
+        bannerText: b.banner,
+        bannerY: b.bannerY,
+        hasEntranceCanopy: b.canopy,
+      });
+      bldg.position.set(b.x, 0, b.z);
+      bldg.rotation.y = b.rotY;
+      scene.add(bldg);
+    });
+
+    // 4. INTERIOR HONED LIMESTONE / TERRAZZO TILED FLOOR (Physical clearcoat sheen + bump + roughness!)
     const floorTexSet = createTiledFloorTextures(isDarkInit, maxAniso);
-    const floorMat = new THREE.MeshStandardMaterial({
+    const floorMat = new THREE.MeshPhysicalMaterial({
       map: floorTexSet.map,
       bumpMap: floorTexSet.bumpMap,
       bumpScale: 0.008,
       roughnessMap: floorTexSet.roughnessMap,
-      roughness: 0.85,
-      metalness: 0.03,
+      roughness: 0.78,
+      metalness: 0.04,
+      clearcoat: 0.26,
+      clearcoatRoughness: 0.34,
     });
     const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(40.2, 28.2), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
@@ -898,34 +1229,38 @@ export default function SeatMap3D({
     floorMesh.frustumCulled = false;
     scene.add(floorMesh);
 
-    // Subtle zone floor inlays (clean architectural carpet/zone tint)
+    // Real woven ribbed architectural zone carpets (bump-mapped loop-pile carpet tiles!)
+    const carpetTexSet = createCarpetTextures('#ffffff', maxAniso);
     const zonePads = {};
     const zoneSpecs = [
-      { key: 'PTIT_PC', x: -14.8, z: -8.4, w: 6.9, d: 9.8, light: 0xcbe0f0, dark: 0x172540 },
-      { key: 'PC_12', x: 0.7, z: -11.3, w: 20.8, d: 3.1, light: 0xd2d7f0, dark: 0x1d1f42 },
-      { key: 'GHE_DON', x: -5.9, z: 4.4, w: 23.6, d: 11.1, light: 0xcfe4d3, dark: 0x10281c },
-      { key: 'CUA_SO', x: -5.9, z: 12.6, w: 24.6, d: 2.4, light: 0xe3d6ee, dark: 0x26153c },
+      { key: 'PTIT_PC', x: -14.8, z: -8.4, w: 6.9, d: 9.8, light: 0xcbe0f0, dark: 0x1b2d4d },
+      { key: 'PC_12', x: 0.7, z: -11.3, w: 20.8, d: 3.1, light: 0xd2d7f0, dark: 0x222650 },
+      { key: 'GHE_DON', x: -5.9, z: 4.4, w: 23.6, d: 11.1, light: 0xcfe4d3, dark: 0x153324 },
+      { key: 'CUA_SO', x: -5.9, z: 12.6, w: 24.6, d: 2.4, light: 0xe3d6ee, dark: 0x2e1a48 },
     ];
     zoneSpecs.forEach((zs) => {
       const mat = new THREE.MeshStandardMaterial({
+        map: carpetTexSet.map,
+        bumpMap: carpetTexSet.bumpMap,
+        bumpScale: 0.015,
         color: isDarkInit ? zs.dark : zs.light,
-        roughness: 0.92,
+        roughness: 0.96,
         transparent: true,
-        opacity: isDarkInit ? 0.44 : 0.42,
+        opacity: isDarkInit ? 0.54 : 0.48,
       });
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(zs.w, 0.012, zs.d), mat);
-      pad.position.set(zs.x, 0.006, zs.z);
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(zs.w, 0.014, zs.d), mat);
+      pad.position.set(zs.x, 0.007, zs.z);
       pad.receiveShadow = true;
       pad.frustumCulled = false;
       scene.add(pad);
       zonePads[zs.key] = { mat, light: zs.light, dark: zs.dark };
     });
 
-    // Warm golden sunlight shafts cast through panoramic CỬA SỔ onto floor (Light Mode only)
+    // Warm golden sunlight shafts cast through panoramic CỬA SỔ onto floor + angled Volumetric God-Rays + floating dust motes!
     const sunbeamMat = new THREE.MeshBasicMaterial({
       map: createSunbeamFloorTexture(),
       transparent: true,
-      opacity: isDarkInit ? 0 : 0.72,
+      opacity: isDarkInit ? 0 : 0.76,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -936,33 +1271,82 @@ export default function SeatMap3D({
     sunbeamFloor.frustumCulled = false;
     scene.add(sunbeamFloor);
 
-    // 5. SHARED ARCHITECTURAL PBR MATERIALS
+    // Subtle angled volumetric sunbeams streaming diagonally from panoramic window (interior atmosphere!)
+    const godRayGroup = new THREE.Group();
+    const godRayMat = new THREE.MeshBasicMaterial({
+      map: createVolumetricGodRayTexture(),
+      transparent: true,
+      opacity: isDarkInit ? 0 : 0.28,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    [-15.2, -9.0, -2.8, 3.4].forEach((gx) => {
+      const ray = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 6.2), godRayMat);
+      ray.position.set(gx, 2.05, 11.45);
+      ray.rotation.x = 0.62;
+      ray.rotation.y = 0.08;
+      ray.renderOrder = 4;
+      ray.frustumCulled = false;
+      godRayGroup.add(ray);
+    });
+    godRayGroup.visible = false; // Visible when inside room (Seat POV / FPS) so overview stays crisp!
+    scene.add(godRayGroup);
+
+    // Floating sunlit dust motes drifting softly inside the room (subtle cinematic GTA6/UE5 feel!)
+    const moteCount = 140;
+    const motePositions = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i += 1) {
+      motePositions[i * 3] = -18 + ((i * 73.13) % 36);
+      motePositions[i * 3 + 1] = 0.7 + ((i * 19.37) % 3.1);
+      motePositions[i * 3 + 2] = -12 + ((i * 41.79) % 25);
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+    const moteMat = new THREE.PointsMaterial({
+      map: createDustMoteTexture(),
+      size: 0.075,
+      transparent: true,
+      opacity: isDarkInit ? 0.22 : 0.42,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const dustMotes = new THREE.Points(moteGeo, moteMat);
+    dustMotes.visible = false;
+    dustMotes.frustumCulled = false;
+    scene.add(dustMotes);
+
+    // 5. SHARED ARCHITECTURAL PBR MATERIALS (Physical satin clearcoat on wood -> zero plastic look!)
     const wallMat = new THREE.MeshStandardMaterial({
       map: createPlasterWallTexture(isDarkInit, maxAniso),
-      roughness: 0.9,
+      roughness: 0.88,
       metalness: 0.02,
     });
     const wallCapMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x101622 : 0x3b3834,
-      roughness: 0.65,
+      color: isDarkInit ? 0x1e293b : 0x3b3834,
+      roughness: 0.6,
     });
     const woodTexSet = createWoodTextures(false, maxAniso);
     const darkWoodTexSet = createWoodTextures(true, maxAniso);
-    const woodMat = new THREE.MeshStandardMaterial({
+    const woodMat = new THREE.MeshPhysicalMaterial({
       map: woodTexSet.map,
       bumpMap: woodTexSet.bumpMap,
       bumpScale: 0.008,
       roughnessMap: woodTexSet.roughnessMap,
       roughness: 0.68,
-      metalness: 0.03,
+      metalness: 0.02,
+      clearcoat: 0.14,
+      clearcoatRoughness: 0.44,
     });
-    const darkWoodMat = new THREE.MeshStandardMaterial({
+    const darkWoodMat = new THREE.MeshPhysicalMaterial({
       map: darkWoodTexSet.map,
       bumpMap: darkWoodTexSet.bumpMap,
       bumpScale: 0.009,
       roughnessMap: darkWoodTexSet.roughnessMap,
-      roughness: 0.72,
-      metalness: 0.04,
+      roughness: 0.7,
+      metalness: 0.03,
+      clearcoat: 0.12,
+      clearcoatRoughness: 0.46,
     });
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x252b34, metalness: 0.7, roughness: 0.34 });
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d7e0, metalness: 0.88, roughness: 0.2 });
@@ -1031,12 +1415,35 @@ export default function SeatMap3D({
     addFramedArt(8.5, 2.55, -13.76, 0, 'QUIET ZONE', '100% vị trí trang bị ổ cắm điện', '#0284c7');
     addFramedArt(-19.75, 2.55, 4.4, Math.PI / 2, 'KHU TỰ HỌC', 'Giữ gìn không gian chung văn minh', '#059669');
 
-    // Front (+Z = +14.0) Wall + Panoramic CỬA SỔ
+    // Modern round library wall clock on center back wall
+    const wallClock = buildWallClock({ frameMat: steelMat, chromeMat });
+    wallClock.position.set(0, 2.95, -13.78);
+    scene.add(wallClock);
+
+    // Sleek Receptionist backlit architectural feature signboard (mounted on wall behind Receptionist facing -Z!)
+    const recSignTex = createSignboardTexture('SEATPTIT LIBRARY', 'HỌC VIỆN CÔNG NGHỆ BƯU CHÍNH VIỄN THÔNG', {
+      bg: '#141a26',
+      accent: '#c8102e',
+    });
+    const recSignMat = new THREE.MeshStandardMaterial({
+      map: recSignTex,
+      emissive: 0x334155,
+      emissiveIntensity: 0.22,
+      roughness: 0.32,
+    });
+    const recSignBoard = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.96, 0.06), recSignMat);
+    recSignBoard.position.set(10.2, 2.68, 13.76);
+    recSignBoard.rotation.y = Math.PI;
+    scene.add(recSignBoard);
+
+    // Front (+Z = +14.0) Wall + Panoramic CỬA SỔ + Top Architectural Roller-Blind Valance
     addWall(1.7, wallH, 0.38, -19.15, wallH / 2, 14.0);
     addWall(24.8, 0.78, 0.38, -5.9, 0.39, 14.0);
     addWall(24.8, 0.06, 0.46, -5.9, 0.8, 14.0, quartzMat); // Polished stone window sill
     addWall(24.8, 0.42, 0.38, -5.9, wallH - 0.21, 14.0);
     addWall(24.8, 0.12, 0.42, -5.9, wallH + 0.06, 14.0, wallCapMat);
+    // Sleek dark roller-blind valance box tucked along top interior edge of panoramic window
+    addWall(24.6, 0.14, 0.16, -5.9, 3.74, 13.78, steelMat);
 
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: 0xdbeafe,
@@ -1051,11 +1458,23 @@ export default function SeatMap3D({
     glassPane.frustumCulled = false;
     scene.add(glassPane);
 
-    // Architectural dark aluminum mullions + horizontal transom bar
+    // Architectural dark aluminum mullions + horizontal transom + sleek partially-pulled Venetian blind slats!
+    const blindSlatMat = new THREE.MeshStandardMaterial({ color: 0xc8c2b8, roughness: 0.55, metalness: 0.2 });
     for (let mx = -18.25; mx <= 6.55; mx += 3.1) {
       addWall(0.09, 3.0, 0.22, mx, 2.3, 14.0, steelMat);
+      // Chrome locking window latch handle on every alternate mullion
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.14, 0.04), chromeMat);
+      latch.position.set(mx + 0.05, 1.48, 13.86);
+      scene.add(latch);
     }
     addWall(24.6, 0.06, 0.18, -5.9, 3.25, 14.0, steelMat);
+    // 4 sleek thin horizontal venetian blind slats tucked naturally beneath the top roller valance
+    for (let bi = 0; bi < 4; bi += 1) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(24.4, 0.012, 0.045), blindSlatMat);
+      slat.position.set(-5.9, 3.63 - bi * 0.055, 13.82);
+      slat.rotation.x = 0.25;
+      scene.add(slat);
+    }
 
     // Wall behind Receptionist + CỬA RA VÀO (X: +14.2..+18.2)
     addWall(7.7, wallH, 0.38, 10.35, wallH / 2, 14.0);
@@ -1065,75 +1484,151 @@ export default function SeatMap3D({
     addWall(1.8, wallH, 0.38, 19.1, wallH / 2, 14.0);
     addWall(1.84, 0.12, 0.42, 19.1, wallH + 0.06, 14.0, wallCapMat);
 
-    // Aluminum doorway frame
+    // Aluminum doorway frame + Glowing green EXIT sign + Corner red steel Fire Extinguisher!
     addWall(0.1, 3.25, 0.42, 14.22, 1.625, 14.0, steelMat);
     addWall(0.1, 3.25, 0.42, 18.18, 1.625, 14.0, steelMat);
     addWall(4.04, 0.1, 0.42, 16.2, 3.25, 14.0, steelMat);
 
+    const exitSign = buildExitSign();
+    exitSign.position.set(16.2, 3.48, 13.78);
+    exitSign.rotation.y = Math.PI;
+    scene.add(exitSign);
+
+    const extinguisher = buildFireExtinguisher({ chromeMat });
+    extinguisher.position.set(18.65, 0, 13.52);
+    extinguisher.rotation.y = -0.6;
+    scene.add(extinguisher);
+
+    // Detailed woven ribbed crimson "SEAT PTIT • WELCOME" entrance mat with beveled rubber rim!
+    const welcomeMatTex = createWelcomeMatTexture(maxAniso);
     const welcomeMat = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.018, 1.3),
-      new THREE.MeshStandardMaterial({ color: 0x9f1239, roughness: 0.94 })
+      new THREE.BoxGeometry(3.4, 0.022, 1.35),
+      [
+        steelMat, steelMat,
+        new THREE.MeshStandardMaterial({
+          map: welcomeMatTex,
+          bumpMap: carpetTexSet.bumpMap,
+          bumpScale: 0.015,
+          roughness: 0.95,
+        }),
+        steelMat, steelMat, steelMat,
+      ]
     );
-    welcomeMat.position.set(16.2, 0.011, 13.25);
+    welcomeMat.position.set(16.2, 0.012, 13.22);
     welcomeMat.receiveShadow = true;
     scene.add(welcomeMat);
 
-    // Framed double glass entrance doors with stainless pull handles
-    const buildGlassDoor = (x, rotY, handleSide) => {
-      const dg = new THREE.Group();
-      const pane = new THREE.Mesh(new THREE.BoxGeometry(1.62, 3.05, 0.045), glassMat);
-      pane.position.y = 1.53;
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.08, 0.06), steelMat);
-      topBar.position.y = 3.04;
-      const botBar = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.14, 0.06), steelMat);
-      botBar.position.y = 0.07;
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.65, 10), chromeMat);
-      handle.position.set(handleSide * 0.64, 1.15, 0.06);
-      const handleBack = handle.clone();
-      handleBack.position.z = -0.06;
-      dg.add(pane, topBar, botBar, handle, handleBack);
-      dg.position.set(x, 0, 14.62);
-      dg.rotation.y = rotY;
-      scene.add(dg);
-    };
-    buildGlassDoor(14.7, 0.55, 1);
-    buildGlassDoor(17.7, -0.55, -1);
+    // True hinge-pivoted architectural double glass entrance doors (ZERO floating/broken look!)
+    const entranceDoors = buildArchitecturalEntranceDoors({
+      centerX: 16.2,
+      wallZ: 14.0,
+      openingW: 3.88,
+      doorH: 3.16,
+      openAngle: 0.48,
+      glassMat,
+      frameMat: steelMat,
+      chromeMat,
+    });
+    scene.add(entranceDoors);
 
-    // Ceiling slab + acoustic walnut beams + suspended linear architectural pendant lights
+    // 100% SEALED CEILING SLAB (flush at y = 4.22m on top of 4.2m walls -> ZERO corner gaps!) + Cove Molding + Pendant Lights
     const ceilingGroup = new THREE.Group();
     ceilingGroup.visible = false;
     const ceilingSlabMat = new THREE.MeshStandardMaterial({
-      color: isDarkInit ? 0x141b28 : 0xe0d8ca,
-      roughness: 0.92,
+      color: isDarkInit ? 0x263144 : 0xe4ddd1,
+      roughness: 0.9,
       side: THREE.DoubleSide,
     });
-    const ceilingSlab = new THREE.Mesh(new THREE.PlaneGeometry(40.2, 28.2), ceilingSlabMat);
+    // Oversized 41.8m x 29.8m slab seals ALL 4 perimeter walls & corners 100% airtight!
+    const ceilingSlab = new THREE.Mesh(new THREE.PlaneGeometry(41.8, 29.8), ceilingSlabMat);
     ceilingSlab.rotation.x = Math.PI / 2;
-    ceilingSlab.position.set(0, 4.74, 0);
+    ceilingSlab.position.set(0, 4.22, 0);
     ceilingSlab.frustumCulled = false;
     ceilingGroup.add(ceilingSlab);
 
-    const warmLedMat = new THREE.MeshBasicMaterial({ color: 0xffebc7 });
+    // Emissive warm LED material (only true LED emitters exceed bloom threshold 1.45!)
+    const warmLedMat = new THREE.MeshStandardMaterial({
+      color: 0xfff3d6,
+      emissive: 0xffd599,
+      emissiveIntensity: isDarkInit ? 1.85 : 1.15,
+      roughness: 0.2,
+    });
+    const coveLedMat = new THREE.MeshStandardMaterial({
+      color: 0xffefd2,
+      emissive: 0xffcc88,
+      emissiveIntensity: isDarkInit ? 1.55 : 0.65,
+      roughness: 0.3,
+    });
+
+    // Interior perimeter recessed architectural ceiling cove/soffit sealing all 4 wall-ceiling junctions!
+    const coveSpecs = [
+      [40.4, 0.22, 0.62, 0, 4.11, -13.72],
+      [40.4, 0.22, 0.62, 0, 4.11, 13.72],
+      [0.62, 0.22, 28.4, -19.72, 4.11, 0],
+      [0.62, 0.22, 28.4, 19.72, 4.11, 0],
+    ];
+    coveSpecs.forEach(([w, h, d, x, y, z]) => {
+      const soffit = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ceilingSlabMat);
+      soffit.position.set(x, y, z);
+      soffit.frustumCulled = false;
+      ceilingGroup.add(soffit);
+    });
+    // Soft warm indirect LED cove glow strips along all 4 perimeter soffits
+    [
+      [38.8, 0.04, 0.04, 0, 4.03, -13.4],
+      [38.8, 0.04, 0.04, 0, 4.03, 13.4],
+      [0.04, 0.04, 26.8, -19.4, 4.03, 0],
+      [0.04, 0.04, 26.8, 19.4, 4.03, 0],
+    ].forEach(([w, h, d, x, y, z]) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), coveLedMat);
+      strip.position.set(x, y, z);
+      strip.frustumCulled = false;
+      ceilingGroup.add(strip);
+    });
+
+    // Warm walnut acoustic ceiling beams sitting flush beneath the 4.22m slab
     for (let cx = -15; cx <= 15; cx += 5.0) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 27.6), darkWoodMat);
-      beam.position.set(cx, 4.64, 0);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 27.6), darkWoodMat);
+      beam.position.set(cx, 4.13, 0);
+      beam.frustumCulled = false;
       ceilingGroup.add(beam);
     }
-    const rodGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.58, 6);
+
+    // Sleek rounded linear architectural suspension pendant lights
+    const rodGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.52, 8);
+    const pendantBodyGeo = createRoundedRectExtrude(3.2, 0.16, 0.06, 0.075, 0.01);
     for (let lx = -14; lx <= 14; lx += 7) {
       [-7.2, 2.2, 10.2].forEach((lz) => {
-        const housing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.075, 0.16), steelMat);
-        housing.position.set(lx, 4.18, lz);
-        const strip = new THREE.Mesh(new THREE.PlaneGeometry(3.04, 0.12), warmLedMat);
+        const housing = new THREE.Mesh(pendantBodyGeo, steelMat);
+        housing.position.set(lx, 3.72, lz);
+        const strip = new THREE.Mesh(new THREE.PlaneGeometry(3.02, 0.11), warmLedMat);
         strip.rotation.x = Math.PI / 2;
-        strip.position.set(lx, 4.14, lz);
+        strip.position.set(lx, 3.68, lz);
         const rod1 = new THREE.Mesh(rodGeo, chromeMat);
-        rod1.position.set(lx - 1.25, 4.48, lz);
+        rod1.position.set(lx - 1.25, 3.98, lz);
         const rod2 = new THREE.Mesh(rodGeo, chromeMat);
-        rod2.position.set(lx + 1.25, 4.48, lz);
+        rod2.position.set(lx + 1.25, 3.98, lz);
         ceilingGroup.add(housing, strip, rod1, rod2);
       });
     }
+    // Realistic ceiling HVAC square air-diffuser grilles + sleek white Wi-Fi AP discs with cyan status LED!
+    [
+      [-10, -2.5], [2.5, -2.5], [12, -2.5],
+      [-10, 6.5], [2.5, 6.5], [12, 6.5],
+    ].forEach(([dx, dz]) => {
+      const diff = buildCeilingDiffuserAndWifi();
+      diff.position.set(dx, 4.2, dz);
+      ceilingGroup.add(diff);
+    });
+    const wifiMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+    const wifiLedMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    [[-7, 4.4], [10, 4.4]].forEach(([wx, wz]) => {
+      const ap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.032, 18), wifiMat);
+      ap.position.set(wx, 4.19, wz);
+      const led = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.036, 10), wifiLedMat);
+      led.position.set(wx + 0.04, 4.188, wz);
+      ceilingGroup.add(ap, led);
+    });
     scene.add(ceilingGroup);
 
     // 7. FURNITURE + CONTACT AO + COLLIDERS
@@ -1193,17 +1688,22 @@ export default function SeatMap3D({
       scene.add(lg);
     };
 
-    const outletGeo = new THREE.BoxGeometry(0.16, 0.024, 0.062);
-    const outletLedGeo = new THREE.BoxGeometry(0.014, 0.006, 0.014);
+    // Realistic desktop power hub with crisp printed 3-prong sockets, USB-A/USB-C & red rocker switch!
+    const outletGeo = new THREE.BoxGeometry(0.165, 0.022, 0.068);
+    const outletTopTex = createPowerOutletTopTexture();
+    const outletMultiMat = [
+      outletMat,
+      outletMat,
+      new THREE.MeshStandardMaterial({ map: outletTopTex, roughness: 0.42, metalness: 0.2 }),
+      outletMat,
+      outletMat,
+      outletMat,
+    ];
     const addOutlet = (x, y, z, rotY = 0) => {
-      const g = new THREE.Group();
-      const box = new THREE.Mesh(outletGeo, outletMat);
-      const led = new THREE.Mesh(outletLedGeo, outletLedMat);
-      led.position.set(0.055, 0.013, 0);
-      g.add(box, led);
-      g.position.set(x, y, z);
-      g.rotation.y = rotY;
-      scene.add(g);
+      const m = new THREE.Mesh(outletGeo, outletMultiMat);
+      m.position.set(x, y, z);
+      m.rotation.y = rotY;
+      scene.add(m);
     };
 
     // 7A. PTIT PC (24 ghế — 3 bàn dài + 24 PC + ổ điện + Contact AO)
@@ -1221,11 +1721,12 @@ export default function SeatMap3D({
       addCollider(-14.8, tz, 5.9, 0.96);
 
       [-2.65, 0, 2.65].forEach((ox) => {
-        const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.72, 0.055), steelMat);
+        const leg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.022, 0.72, 12), steelMat);
         leg1.position.set(-14.8 + ox, 0.36, tz - 0.38);
         const leg2 = leg1.clone();
         leg2.position.z = tz + 0.38;
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.8), steelMat);
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.78, 10), steelMat);
+        bar.rotation.x = Math.PI / 2;
         bar.position.set(-14.8 + ox, 0.16, tz);
         scene.add(leg1, leg2, bar);
       });
@@ -1260,13 +1761,17 @@ export default function SeatMap3D({
         scene.add(leg);
       });
 
-      // Vách ngăn ĐỤC 100% (không xuyên thấu) + viền gỗ óc chó + nẹp đồng tinh tế
-      const solidPanel = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.62, 1.48), opaqueDividerMat);
-      solidPanel.position.set(px, 1.08, -11.3);
+      // Vách ngăn ĐỤC 100% bo tròn mềm mại phía trên (không vuông vức!)
+      const roundedDividerGeo = createRoundedRectExtrude(1.48, 0.62, 0.11, 0.054, 0.012);
+      roundedDividerGeo.rotateX(Math.PI / 2);
+      roundedDividerGeo.rotateY(Math.PI / 2);
+      const solidPanel = new THREE.Mesh(roundedDividerGeo, opaqueDividerMat);
+      solidPanel.position.set(px, 1.07, -11.3);
       solidPanel.castShadow = true;
       solidPanel.receiveShadow = true;
-      const topTrim = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.036, 1.5), darkWoodMat);
-      topTrim.position.set(px, 1.4, -11.3);
+      const topTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.32, 10), darkWoodMat);
+      topTrim.rotation.x = Math.PI / 2;
+      topTrim.position.set(px, 1.385, -11.3);
       scene.add(solidPanel, topTrim);
 
       addWarmLamp(px - 0.28, 0.77, -11.75);
@@ -1275,17 +1780,13 @@ export default function SeatMap3D({
       addOutlet(px + 0.16, 0.78, -11.3, Math.PI / 2);
     });
 
-    // 7C. 6 KỆ SÁCH RỘNG XOAY NGANG 90° — TOÀN BỘ ~2,000 QUYỂN SÁCH RENDER TRONG 1 DRAW CALL (InstancedMesh)!
-    const allBookInstances = [];
+    // 7C. 6 KỆ SÁCH RỘNG XOAY NGANG 90° — ĐẦY ĐỦ 5 TẦNG SÁCH 3D (1 MERGED MESH/KỆ = SIÊU MƯỢT & 100% HIỂN THỊ MỌI GPU!)
     BOOKSHELF_POSITIONS.forEach(({ x, z }, idx) => {
       const shelf = buildDetailedBookshelf(idx, {
         darkWoodMat,
         woodMat,
         brassMat,
         length: BOOKSHELF_LENGTH,
-        worldPos: { x, z },
-        rotationY: Math.PI / 2,
-        bookInstancesOut: allBookInstances,
       });
       shelf.position.set(x, 0, z);
       shelf.rotation.y = Math.PI / 2;
@@ -1293,15 +1794,12 @@ export default function SeatMap3D({
       addRectAO(x, z, BOOKSHELF_LENGTH, 0.8);
       addCollider(x, z, BOOKSHELF_LENGTH + 0.12, 0.78);
     });
-    if (allBookInstances.length > 0) {
-      const instancedBooks = createInstancedBooksMesh(allBookInstances);
-      scene.add(instancedBooks);
-    }
 
-    // 7D. KHU GHẾ ĐƠN (96 GHẾ) -> 3 DÃY BÀN ĐÔI TÁCH TRÁI - PHẢI (lối đi dọc 2.20m chính giữa!)
+    // 7D. KHU GHẾ ĐƠN (96 GHẾ) -> 3 DÃY BÀN ĐÔI TÁCH TRÁI - PHẢI (chân ống thép tròn thanh thoát!)
     const splitRoundedTableGeo = createRoundedRectExtrude(10.2, 1.04, 0.34, 0.062, 0.014);
-    const longLegGeo = new THREE.BoxGeometry(0.062, 0.72, 0.062);
-    const longCrossGeo = new THREE.BoxGeometry(0.048, 0.048, 0.78);
+    const longLegGeo = new THREE.CylinderGeometry(0.028, 0.022, 0.72, 12);
+    const longCrossGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.78, 10);
+    longCrossGeo.rotateX(Math.PI / 2);
     const halfLegOffsets = [-4.4, -1.47, 1.47, 4.4];
 
     SINGLE_BANK_ZS.forEach((tz) => {
@@ -1351,6 +1849,167 @@ export default function SeatMap3D({
     for (let i = 0; i < 16; i += 1) {
       addOutlet(-16.5 + i * 1.41, 0.78, 13.42, 0);
     }
+
+    // 7E-bis. ĐỒ DÙNG HỌC TẬP RẢI RÁC TỰ NHIÊN TẠI MỌI KHU (Cặp sách, Bút, Vở lò xo, Giấy A4, Sách, Tẩy, Thước kẻ, Compa, Cốc nước, Chậu cây mini)
+    const deskY = 0.772;
+    const placeDeskItem = (obj, x, z, rotY = 0, y = deskY) => {
+      obj.position.set(x, y, z);
+      obj.rotation.y = rotY;
+      scene.add(obj);
+    };
+    const placeFloorItem = (obj, x, z, rotY = 0) => {
+      obj.position.set(x, 0, z);
+      obj.rotation.y = rotY;
+      scene.add(obj);
+    };
+
+    // --- KHU 1: PTIT PC (24 ghế, 3 bàn dài tại z = -11.6, -8.4, -5.2) ---
+    // Bàn 1 (z = -11.6)
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), -17.46, -11.84, 0);
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x0f766e }), -14.8, -11.32, 0.14);
+    placeDeskItem(buildDeskPen({ color: 0x2563eb, chromeMat }), -14.66, -11.3, 0.52);
+    placeDeskItem(buildMiniDeskPlant({ potColor: 0xe7dfd3, leafMat1, leafMat2 }), -12.16, -11.86, 0.5);
+    // Bàn 2 (z = -8.4)
+    placeDeskItem(buildLoosePapers(), -16.2, -8.12, -0.1);
+    placeDeskItem(buildDeskRuler({ variant: 'clear' }), -16.16, -8.06, 0.25);
+    placeDeskItem(buildDeskCompass({ chromeMat }), -16.33, -8.17, 0.9);
+    placeDeskItem(buildDeskBook({ coverColor: 0x1e3a8a, open: false }), -13.4, -8.68, 0.16);
+    placeDeskItem(buildDeskEraser(), -13.24, -8.66, -0.3);
+    placeDeskItem(buildDeskWaterCup({ style: 'mug' }), -12.14, -8.14, 0.6);
+    // Bàn 3 (z = -5.2)
+    placeDeskItem(buildDeskBook({ coverColor: 0x991b1b, open: false }), -17.46, -4.94, -0.12);
+    placeDeskItem(buildDeskPen({ color: 0x111827, chromeMat }), -17.34, -4.92, 0.4);
+    placeDeskItem(buildDeskRuler({ variant: 'wood' }), -14.8, -5.48, -0.18);
+    placeDeskItem(buildDeskEraser(), -14.66, -5.45, 0.22);
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), -13.4, -4.94, 0);
+    // Balo sinh viên đặt gọn cạnh chân bàn khu PTIT PC
+    placeFloorItem(buildStudentBackpack({ color: 0x1e3a5f, accentColor: 0x0f172a }), -17.52, -8.4, -Math.PI / 2 + 0.15);
+    placeFloorItem(buildStudentBackpack({ color: 0x7f1d1d, accentColor: 0x1e293b }), -12.02, -5.2, Math.PI / 2 - 0.18);
+
+    // --- KHU 2: BÀN ĐÔI 12 CHỖ (6 cụm tại z = -11.3, x = -7.8, -4.4, -1.0, 2.4, 5.8, 9.2) ---
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x1d4ed8 }), -8.12, -11.02, 1.42);
+    placeDeskItem(buildDeskPen({ color: 0x1d4ed8, chromeMat }), -8.02, -10.9, 1.9);
+    placeDeskItem(buildDeskWaterCup({ style: 'mug' }), -7.48, -11.58, -0.6);
+    placeDeskItem(buildDeskRuler({ variant: 'clear' }), -7.46, -11.36, 1.62);
+
+    placeDeskItem(buildDeskBook({ coverColor: 0x7f1d1d, open: false }), -4.72, -11.12, 1.48);
+    placeDeskItem(buildDeskPen({ color: 0x2563eb, chromeMat }), -4.7, -11.34, 1.82);
+    placeDeskItem(buildDeskEraser(), -4.58, -11.32, 0.25);
+    placeDeskItem(buildLoosePapers(), -4.08, -11.58, 1.52);
+    placeDeskItem(buildDeskCompass({ chromeMat }), -4.04, -11.42, 0.4);
+
+    placeDeskItem(buildLoosePapers(), -1.32, -11.04, 1.64);
+    placeDeskItem(buildDeskRuler({ variant: 'wood' }), -1.3, -10.94, 1.38);
+    placeDeskItem(buildDeskEraser(), -1.2, -11.16, 0.15);
+    placeDeskItem(buildMiniDeskPlant({ potColor: 0xdbeafe, leafMat1, leafMat2 }), -0.68, -11.58, 0.9);
+
+    placeDeskItem(buildDeskBook({ coverColor: 0x14532d, open: true }), 2.08, -11.04, 1.54);
+    placeDeskItem(buildDeskPen({ color: 0x0f766e, chromeMat }), 2.06, -10.82, 1.25);
+    placeDeskItem(buildMiniDeskPlant({ potColor: 0xe7dfd3, leafMat1, leafMat2 }), 2.74, -11.55, 0.3);
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), 2.74, -11.12, 0);
+
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x7e22ce }), 6.12, -11.56, 1.48);
+    placeDeskItem(buildDeskCompass({ chromeMat }), 6.12, -11.32, -0.65);
+
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), 8.88, -11.02, 0);
+    placeDeskItem(buildDeskBook({ coverColor: 0xb45309, open: false }), 8.88, -11.36, 1.66);
+
+    placeFloorItem(buildStudentBackpack({ color: 0x14532d, accentColor: 0x111827 }), -7.46, -12.02, 0.25);
+    placeFloorItem(buildStudentBackpack({ color: 0x334155, accentColor: 0x0f172a }), 5.48, -12.02, -0.2);
+
+    // --- KHU 3: GHẾ ĐƠN (96 ghế — 3 dãy bàn đôi tại z = 0.4, 4.4, 8.4) ---
+    // Dãy 1 (z = 0.4)
+    placeDeskItem(buildDeskBook({ coverColor: 0x1e3a8a, open: true }), -15.9, 0.14, 0.08);
+    placeDeskItem(buildDeskPen({ color: 0x2563eb, chromeMat }), -15.68, 0.17, 0.45);
+    placeDeskItem(buildDeskEraser(), -15.66, 0.05, -0.25);
+
+    placeDeskItem(buildLoosePapers(), -13.6, 0.66, -0.08);
+    placeDeskItem(buildDeskRuler({ variant: 'clear' }), -13.55, 0.62, 0.32);
+    placeDeskItem(buildDeskCompass({ chromeMat }), -13.78, 0.68, 1.15);
+
+    placeDeskItem(buildMiniDeskPlant({ potColor: 0xe7dfd3, leafMat1, leafMat2 }), -10.8, 0.68, 0.4);
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), -8.25, 0.15, 0);
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x0369a1 }), -8.52, 0.14, 0.12);
+
+    placeDeskItem(buildDeskBook({ coverColor: 0x991b1b, open: false }), -2.15, 0.64, -0.14);
+    placeDeskItem(buildDeskPen({ color: 0xdc2626, chromeMat }), -1.96, 0.62, -0.35);
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x0f766e }), 0.45, 0.15, -0.09);
+    placeDeskItem(buildDeskRuler({ variant: 'wood' }), 0.68, 0.16, 0.42);
+    placeDeskItem(buildDeskWaterCup({ style: 'mug' }), 3.45, 0.16, 0.7);
+    placeDeskItem(buildDeskEraser(), 3.24, 0.18, 0.3);
+    placeDeskItem(buildDeskCompass({ chromeMat }), 3.16, 0.08, -0.4);
+
+    // Dãy 2 (z = 4.4)
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x6d28d9 }), -16.1, 4.66, 0.1);
+    placeDeskItem(buildDeskPen({ color: 0x1d4ed8, chromeMat }), -15.92, 4.65, -0.5);
+    placeDeskItem(buildDeskCompass({ chromeMat }), -15.84, 4.74, 0.75);
+    placeDeskItem(buildDeskBook({ coverColor: 0x14532d, open: false }), -13.45, 4.16, 0.12);
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), -13.18, 4.14, 0);
+    placeDeskItem(buildMiniDeskPlant({ potColor: 0xc27a52, leafMat1, leafMat2 }), -8.9, 4.66, 1.1);
+    placeDeskItem(buildLoosePapers(), -9.24, 4.66, 0.14);
+
+    placeDeskItem(buildLoosePapers(), -3.2, 4.16, -0.11);
+    placeDeskItem(buildDeskRuler({ variant: 'clear' }), -3.08, 4.21, -0.36);
+    placeDeskItem(buildDeskPen({ color: 0x111827, chromeMat }), -3.38, 4.18, 0.62);
+    placeDeskItem(buildDeskBook({ coverColor: 0x6d28d9, open: true }), 1.55, 4.16, -0.06);
+    placeDeskItem(buildDeskPen({ color: 0x0f766e, chromeMat }), 1.78, 4.18, 0.55);
+    placeDeskItem(buildDeskEraser(), 1.79, 4.06, -0.2);
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), 4.35, 4.66, 0);
+
+    // Dãy 3 (z = 8.4)
+    placeDeskItem(buildMiniDeskPlant({ potColor: 0xdbeafe, leafMat1, leafMat2 }), -14.7, 8.66, 2.0);
+    placeDeskItem(buildDeskPen({ color: 0x1d4ed8, chromeMat }), -14.5, 8.62, -0.4);
+    placeDeskItem(buildLoosePapers(), -11.4, 8.15, 0.08);
+    placeDeskItem(buildDeskRuler({ variant: 'wood' }), -11.35, 8.21, -0.22);
+    placeDeskItem(buildDeskCompass({ chromeMat }), -11.58, 8.12, 0.45);
+    placeDeskItem(buildDeskEraser(), -11.18, 8.1, 0.18);
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x991b1b }), -8.1, 8.65, -0.14);
+    placeDeskItem(buildDeskWaterCup({ style: 'mug' }), -7.82, 8.66, 0.5);
+
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x1e3a8a }), -2.6, 8.66, 0.06);
+    placeDeskItem(buildDeskRuler({ variant: 'clear' }), -2.38, 8.66, -0.5);
+    placeDeskItem(buildDeskBook({ coverColor: 0xb45309, open: false }), 2.85, 8.16, 0.18);
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), 3.12, 8.15, 0);
+    placeDeskItem(buildDeskPen({ color: 0xdc2626, chromeMat }), 4.25, 8.64, 0.35);
+    placeDeskItem(buildDeskEraser(), 4.38, 8.62, -0.2);
+
+    // Balo sinh viên đặt gọn gàng cạnh đầu bàn khu Ghế Đơn
+    placeFloorItem(buildStudentBackpack({ color: 0x0f766e, accentColor: 0x0f172a }), -17.0, 0.4, -1.4);
+    placeFloorItem(buildStudentBackpack({ color: 0x2563eb, accentColor: 0x1e293b }), -7.18, 4.4, 1.55);
+    placeFloorItem(buildStudentBackpack({ color: 0xb45309, accentColor: 0x292524 }), 5.22, 8.4, 1.4);
+
+    // --- KHU 4: ĐỐI DIỆN CỬA SỔ (16 ghế, bàn dài z = 13.18) ---
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x1d4ed8 }), -16.3, 13.12, 0.09);
+    placeDeskItem(buildDeskPen({ color: 0x1d4ed8, chromeMat }), -16.1, 13.1, 0.44);
+    placeDeskItem(buildDeskRuler({ variant: 'clear' }), -16.26, 13.26, -0.14);
+
+    placeDeskItem(buildMiniDeskPlant({ potColor: 0xf5efe6, leafMat1, leafMat2 }), -14.35, 13.14, 0.8);
+
+    placeDeskItem(buildLoosePapers(), -11.3, 13.12, -0.07);
+    placeDeskItem(buildDeskCompass({ chromeMat }), -11.1, 13.1, 0.65);
+    placeDeskItem(buildDeskEraser(), -11.12, 13.23, 0.2);
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), -10.88, 13.14, 0);
+
+    placeDeskItem(buildDeskRuler({ variant: 'wood' }), -7.64, 13.06, 0.24);
+    placeDeskItem(buildDeskBook({ coverColor: 0x0e7490, open: true }), -7.35, 13.12, 0.05);
+    placeDeskItem(buildDeskPen({ color: 0x111827, chromeMat }), -7.12, 13.1, 0.38);
+    placeDeskItem(buildDeskEraser(), -7.08, 13.22, 0.15);
+    placeDeskItem(buildDeskWaterCup({ style: 'glass' }), -6.86, 13.14, 0);
+
+    placeDeskItem(buildSpiralNotebook({ coverColor: 0x991b1b }), -3.6, 13.12, -0.11);
+    placeDeskItem(buildDeskPen({ color: 0xdc2626, chromeMat }), -3.4, 13.12, 0.42);
+
+    placeDeskItem(buildDeskWaterCup({ style: 'mug' }), -0.18, 13.14, -0.5);
+    placeDeskItem(buildLoosePapers(), 0.14, 13.12, 0.12);
+    placeDeskItem(buildDeskCompass({ chromeMat }), 0.34, 13.08, -0.55);
+
+    placeDeskItem(buildDeskBook({ coverColor: 0x14532d, open: false }), 3.65, 13.12, 0.14);
+    placeDeskItem(buildMiniDeskPlant({ potColor: 0xc27a52, leafMat1, leafMat2 }), 3.98, 13.15, 1.2);
+
+    // Balo sinh viên đặt gọn dưới gầm bàn cửa sổ (hoàn toàn thoáng lối đi!)
+    placeFloorItem(buildStudentBackpack({ color: 0x1e293b, accentColor: 0x475569 }), -12.6, 13.24, 2.9);
+    placeFloorItem(buildStudentBackpack({ color: 0x991b1b, accentColor: 0x1f2937 }), -5.2, 13.24, -2.85);
+    placeFloorItem(buildStudentBackpack({ color: 0x1d4ed8, accentColor: 0x0f172a }), 2.1, 13.24, 3.05);
 
     // 7F. TRUNG TÂM THÔNG TIN (Top-Right, rộng 7.6m, xoay Math.PI hướng về Receptionist)
     const infoCenterGroup = new THREE.Group();
@@ -1558,10 +2217,21 @@ export default function SeatMap3D({
       ceilingSlabMat,
       campusLawnMat,
       terraceMat,
+      asphaltMat,
       borderMat,
-      buildingMat,
-      buildingWinMat,
+      facadeMats,
+      buildingTrimMat,
+      buildingRoofMat,
+      carHeadLightMat,
+      carTailLightMat,
       sunbeamMat,
+      godRayMat,
+      moteMat,
+      warmLedMat,
+      coveLedMat,
+      bollardGlowMat,
+      vendingDispMat,
+      bloomPass,
       rectAoMat,
       radialAoMat,
       hemiLight,
@@ -1729,6 +2399,10 @@ export default function SeatMap3D({
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        if (composer) {
+          composer.setSize(w, h);
+          if (bloomPass) bloomPass.resolution.set(w, h);
+        }
       }
     });
     ro.observe(container);
@@ -2001,8 +2675,18 @@ export default function SeatMap3D({
       if (t.ceilingGroup) {
         t.ceilingGroup.visible = isInteriorView;
       }
+      godRayGroup.visible = isInteriorView && themeRef.current !== 'dark';
+      dustMotes.visible = isInteriorView;
+      if (isInteriorView) {
+        dustMotes.position.y = Math.sin(nowMs * 0.00045) * 0.14;
+        dustMotes.position.x = Math.cos(nowMs * 0.0003) * 0.2;
+      }
 
-      renderer.render(scene, camera);
+      if (composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
     };
 
     animId = requestAnimationFrame(animate);
@@ -2015,6 +2699,8 @@ export default function SeatMap3D({
       window.removeEventListener('pointerup', handlePointerUp);
       dom.removeEventListener('wheel', handleWheel);
       controls.dispose();
+      composer?.dispose();
+      msaaRT?.dispose();
       envRT.dispose();
       renderer.dispose();
       threeRef.current.seatMeshes.clear();
@@ -2035,9 +2721,9 @@ export default function SeatMap3D({
     if (!t.scene || !env?.skyMat || !t.renderer) return;
     const isDark = theme === 'dark';
 
-    t.renderer.toneMappingExposure = isDark ? 0.84 : 0.9;
-    t.scene.environmentIntensity = isDark ? 0.28 : 0.4;
-    t.scene.fog = new THREE.FogExp2(isDark ? 0x0b1224 : 0xdde7ef, isDark ? 0.0052 : 0.0034);
+    t.renderer.toneMappingExposure = isDark ? 0.92 : 0.9;
+    t.scene.environmentIntensity = isDark ? 0.36 : 0.4;
+    t.scene.fog = new THREE.FogExp2(isDark ? 0x0f182c : 0xdde7ef, isDark ? 0.004 : 0.0032);
 
     const oldSky = env.skyMat.map;
     env.skyMat.map = createSkyDomeTexture(isDark);
@@ -2066,33 +2752,77 @@ export default function SeatMap3D({
     env.campusLawnMat.needsUpdate = true;
     oldLawnMap?.dispose();
 
-    env.wallCapMat.color.setHex(isDark ? 0x101622 : 0x3b3834);
-    env.ceilingSlabMat?.color.setHex(isDark ? 0x141b28 : 0xe0d8ca);
-    env.terraceMat.color.setHex(isDark ? 0x252f42 : 0xd0c7b8);
-    env.borderMat.color.setHex(isDark ? 0x263042 : 0xb5aea2);
-    env.buildingMat.color.setHex(isDark ? 0x1a2333 : 0xdad3c6);
-    env.buildingWinMat.color.setHex(isDark ? 0xfde68a : 0x7cb6d9);
-    env.buildingWinMat.emissive.setHex(isDark ? 0xd97706 : 0x000000);
-    env.buildingWinMat.emissiveIntensity = isDark ? 0.55 : 0;
+    // Update exterior plaza pavers, asphalt road, multi-story building facades & city skyline for Day/Night!
+    if (env.terraceMat) {
+      const oldPMap = env.terraceMat.map;
+      const oldPBump = env.terraceMat.bumpMap;
+      const nextPlaza = createPlazaPavingTextures(isDark, t.maxAniso);
+      env.terraceMat.map = nextPlaza.map;
+      env.terraceMat.bumpMap = nextPlaza.bumpMap;
+      env.terraceMat.needsUpdate = true;
+      oldPMap?.dispose();
+      oldPBump?.dispose();
+    }
+    if (env.asphaltMat) {
+      const oldAsph = env.asphaltMat.map;
+      env.asphaltMat.map = createAsphaltRoadTexture(isDark, t.maxAniso);
+      env.asphaltMat.needsUpdate = true;
+      oldAsph?.dispose();
+    }
+    if (env.facadeMats) {
+      const repeats = {
+        cream: { repeatX: 3, repeatY: 2 },
+        terracotta: { repeatX: 3, repeatY: 1.5 },
+        modern: { repeatX: 3, repeatY: 1.5 },
+      };
+      ['cream', 'terracotta', 'modern'].forEach((style) => {
+        const mat = env.facadeMats[style];
+        if (!mat) return;
+        const oldMap = mat.map;
+        const oldEm = mat.emissiveMap;
+        const nextSet = createBuildingFacadeTextures(isDark, style, t.maxAniso, repeats[style]);
+        mat.map = nextSet.map;
+        mat.emissiveMap = nextSet.emissiveMap;
+        mat.emissiveIntensity = isDark ? 1.05 : 0.0;
+        mat.needsUpdate = true;
+        oldMap?.dispose();
+        oldEm?.dispose();
+      });
+    }
 
-    if (env.sunbeamMat) env.sunbeamMat.opacity = isDark ? 0 : 0.72;
-    if (env.rectAoMat) env.rectAoMat.opacity = isDark ? 0.42 : 0.62;
-    if (env.radialAoMat) env.radialAoMat.opacity = isDark ? 0.4 : 0.56;
+    env.wallCapMat.color.setHex(isDark ? 0x1e293b : 0x3b3834);
+    env.ceilingSlabMat?.color.setHex(isDark ? 0x263144 : 0xe4ddd1);
+    env.borderMat.color.setHex(isDark ? 0x334155 : 0xb8b0a2);
+    env.buildingTrimMat?.color.setHex(isDark ? 0x334155 : 0xe5dfd4);
+    env.buildingRoofMat?.color.setHex(isDark ? 0x1e293b : 0x64748b);
+    if (env.carHeadLightMat) env.carHeadLightMat.emissiveIntensity = isDark ? 1.8 : 0.1;
+    if (env.carTailLightMat) env.carTailLightMat.emissiveIntensity = isDark ? 1.5 : 0.15;
 
-    env.hemiLight.color.setHex(isDark ? 0x5c7094 : 0xfff5e6);
-    env.hemiLight.groundColor.setHex(isDark ? 0x161d2c : 0x9c8469);
-    env.hemiLight.intensity = isDark ? 0.42 : 0.54;
+    if (env.sunbeamMat) env.sunbeamMat.opacity = isDark ? 0 : 0.76;
+    if (env.godRayMat) env.godRayMat.opacity = isDark ? 0 : 0.28;
+    if (env.moteMat) env.moteMat.opacity = isDark ? 0.22 : 0.42;
+    if (env.warmLedMat) env.warmLedMat.emissiveIntensity = isDark ? 1.85 : 1.15;
+    if (env.coveLedMat) env.coveLedMat.emissiveIntensity = isDark ? 1.55 : 0.65;
+    if (env.bollardGlowMat) env.bollardGlowMat.emissiveIntensity = isDark ? 1.8 : 0.12;
+    if (env.vendingDispMat) env.vendingDispMat.emissiveIntensity = isDark ? 0.9 : 0.25;
+    if (env.bloomPass) env.bloomPass.strength = isDark ? 0.22 : 0.14;
+    if (env.rectAoMat) env.rectAoMat.opacity = isDark ? 0.45 : 0.62;
+    if (env.radialAoMat) env.radialAoMat.opacity = isDark ? 0.42 : 0.56;
 
-    env.sunLight.color.setHex(isDark ? 0x8fb5eb : 0xffe0b8);
-    env.sunLight.intensity = isDark ? 0.4 : 1.05;
+    env.hemiLight.color.setHex(isDark ? 0x7690bd : 0xfff5e6);
+    env.hemiLight.groundColor.setHex(isDark ? 0x2a241d : 0x9c8469);
+    env.hemiLight.intensity = isDark ? 0.54 : 0.54;
+
+    env.sunLight.color.setHex(isDark ? 0x8fb0e0 : 0xffe2bc);
+    env.sunLight.intensity = isDark ? 0.44 : 1.02;
 
     if (env.fillLight) {
-      env.fillLight.color.setHex(isDark ? 0x3b4d70 : 0xcce3ff);
-      env.fillLight.intensity = isDark ? 0.16 : 0.24;
+      env.fillLight.color.setHex(isDark ? 0x556a92 : 0xcce3ff);
+      env.fillLight.intensity = isDark ? 0.22 : 0.24;
     }
 
     (env.warmLamps || []).forEach((pl) => {
-      pl.intensity = isDark ? 1.85 : 0.48;
+      pl.intensity = isDark ? 1.25 : 0.26;
     });
 
     Object.values(env.zonePads || {}).forEach((zp) => {
@@ -2150,13 +2880,16 @@ export default function SeatMap3D({
         group.rotation.y = seat.position.rotationY || 0;
         group.userData = { isSeat: true, seatCode: seat.code };
 
-        const fabricMat = new THREE.MeshStandardMaterial({
+        const fabricMat = new THREE.MeshPhysicalMaterial({
           map: t.fabricTextures.map,
           bumpMap: t.fabricTextures.bumpMap,
-          bumpScale: 0.009,
+          bumpScale: 0.01,
           color: STATUS_COLORS.available,
-          roughness: 0.86,
-          metalness: 0.02,
+          roughness: 0.88,
+          metalness: 0.01,
+          sheen: 0.55,
+          sheenRoughness: 0.72,
+          sheenColor: new THREE.Color(0xffffff),
           transparent: true,
           opacity: 1,
         });
@@ -2333,8 +3066,8 @@ export default function SeatMap3D({
 
   return (
     <div
-      className={`relative w-full h-full min-h-[420px] overflow-hidden bg-slate-900 shadow-inner select-none ${
-        isFullscreen ? 'rounded-none border-0' : 'rounded-2xl border border-slate-200 dark:border-slate-800'
+      className={`relative w-full h-full min-h-[420px] overflow-hidden bg-zinc-950 select-none ${
+        isFullscreen ? 'rounded-none border-0' : 'rounded-xl border border-zinc-200 dark:border-zinc-800'
       }`}
     >
       {/* Three.js Canvas */}
@@ -2343,9 +3076,9 @@ export default function SeatMap3D({
       {/* FPS Crosshair & E/F Interaction Prompt */}
       {cameraMode === 'fps_walk' && pointerLocked && (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
-          <div className="w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_0_2px_rgba(0,0,0,0.75)] transition-transform duration-150" />
+          <div className="w-2 h-2 rounded-full bg-white ring-2 ring-black/60" />
           {crosshairPrompt && (
-            <div className="mt-4 px-3.5 py-1.5 rounded-xl bg-slate-950/90 backdrop-blur-md text-white text-xs sm:text-sm font-bold border border-white/20 shadow-xl">
+            <div className="mt-4 px-3 py-1.5 rounded-lg bg-zinc-950/90 backdrop-blur-md text-zinc-100 text-xs font-semibold border border-zinc-800">
               {crosshairPrompt}
             </div>
           )}
@@ -2354,30 +3087,30 @@ export default function SeatMap3D({
 
       {/* FPS Paused Overlay */}
       {cameraMode === 'fps_walk' && !pointerLocked && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/35 backdrop-blur-[2px] pointer-events-none">
-          <div className="pointer-events-auto bg-slate-900/95 text-white px-6 py-5 rounded-2xl border border-white/15 shadow-2xl text-center space-y-3 max-w-sm">
-            <div className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-sky-500/20 text-sky-400">
-              <Lock className="w-5 h-5" />
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-zinc-950/40 backdrop-blur-[2px] pointer-events-none animate-ui-fade">
+          <div className="pointer-events-auto bg-zinc-950/95 text-zinc-100 px-6 py-5 rounded-2xl border border-zinc-800 text-center space-y-3.5 max-w-sm animate-ui-modal">
+            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-200">
+              <Lock className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-base font-extrabold">Chế độ di chuyển FPS đang tạm dừng</div>
-              <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                Nhấn tiếp tục để khóa chuột lia 360° • <strong>WASD</strong> đi lại •{' '}
-                <strong>E</strong> chọn chỗ đặt / mở tủ • <strong>F</strong> ngồi thử ghế.
+              <div className="text-sm font-bold">Chế độ đi bộ FPS đang tạm dừng</div>
+              <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                Nhấn tiếp tục để xoay góc nhìn 360° • <strong className="text-zinc-200">WASD</strong> đi lại •{' '}
+                <strong className="text-zinc-200">E</strong> đặt ghế / mở tủ • <strong className="text-zinc-200">F</strong> ngồi thử.
               </p>
             </div>
             <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={requestFpsPointerLock}
-                className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer transition"
+                className="h-9 px-4 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-semibold cursor-pointer transition-colors"
               >
-                Tiếp tục lia chuột FPS
+                Tiếp tục FPS
               </button>
               <button
                 type="button"
                 onClick={goOverview}
-                className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer transition"
+                className="h-9 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 text-xs font-medium cursor-pointer transition-colors"
               >
                 Về Toàn cảnh
               </button>
@@ -2386,67 +3119,68 @@ export default function SeatMap3D({
         </div>
       )}
 
-      {/* Compact Bottom HUD ONLY when in FPS or Seat View */}
+      {/* Compact Flat Monochrome Bottom HUD when in FPS or Seat View */}
       {cameraMode === 'fps_walk' ? (
-        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-2 bg-slate-900/92 backdrop-blur-md text-white px-4 py-2.5 rounded-2xl border border-white/15 shadow-xl">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-3 bg-zinc-950/90 backdrop-blur-md text-zinc-100 px-3.5 py-2 rounded-xl border border-zinc-800">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
           <div className="text-xs leading-tight">
-            <div className="font-bold">
-              {seatedCode ? `Đang ngồi thử tại ghế ${seatedCode}` : 'Chế độ di chuyển FPS (Va chạm thực tế)'}
+            <div className="font-semibold">
+              {seatedCode ? `Đang ngồi thử tại ghế ${seatedCode}` : 'Chế độ đi bộ FPS'}
             </div>
-            <div className="text-[11px] text-slate-300">
-              <strong className="text-sky-300">WASD</strong> đi •{' '}
-              <strong className="text-sky-300">Shift</strong> chạy •{' '}
-              <strong className="text-emerald-300">E</strong> chọn đặt / mở tủ •{' '}
-              <strong className="text-amber-300">F</strong> ngồi thử / đứng dậy •{' '}
-              <strong className="text-sky-300">ESC</strong> mở chuột
+            <div className="text-[11px] text-zinc-400 mt-0.5">
+              <strong className="text-zinc-200">WASD</strong> đi •{' '}
+              <strong className="text-zinc-200">Shift</strong> chạy •{' '}
+              <strong className="text-zinc-200">E</strong> đặt / mở tủ •{' '}
+              <strong className="text-zinc-200">F</strong> ngồi / đứng •{' '}
+              <strong className="text-zinc-200">G</strong> Sáng/Tối •{' '}
+              <strong className="text-zinc-200">ESC</strong> mở chuột
             </div>
           </div>
           <button
             type="button"
             onClick={goOverview}
-            className="ml-auto px-3 py-1.5 rounded-lg bg-ptit hover:bg-ptit-dark text-xs font-bold cursor-pointer transition"
+            className="ml-auto h-7 px-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer transition-colors"
           >
             Thoát FPS
           </button>
         </div>
       ) : cameraMode === 'seat_view' || cameraMode === 'seat_orbit' ? (
-        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-2 bg-slate-900/92 backdrop-blur-md text-white px-4 py-2.5 rounded-2xl border border-white/15 shadow-xl">
-          <span className="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
+        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-3 bg-zinc-950/90 backdrop-blur-md text-zinc-100 px-3.5 py-2 rounded-xl border border-zinc-800">
+          <span className="w-2 h-2 rounded-full bg-zinc-200 shrink-0" />
           <div className="text-xs leading-tight">
-            <div className="font-bold">
+            <div className="font-semibold">
               {cameraMode === 'seat_view'
-                ? `Đang ngồi thử góc nhìn 360° tại ghế ${currentPovSeat?.code || ''}`
+                ? `Góc nhìn 360° tại ghế ${currentPovSeat?.code || ''}`
                 : `Đang xoay quanh ghế ${currentPovSeat?.code || ''}`}
             </div>
-            <div className="text-[11px] text-slate-300">
-              Kéo chuột xoay 360° • Lăn chuột zoom mượt • ESC quay về Toàn cảnh
+            <div className="text-[11px] text-zinc-400 mt-0.5">
+              Kéo xoay 360° • Lăn zoom • <strong className="text-zinc-200">G</strong> Sáng/Tối • <strong className="text-zinc-200">ESC</strong> Toàn cảnh
             </div>
           </div>
           <div className="flex items-center gap-1.5 ml-auto">
             <button
               type="button"
               onClick={() => enterFpsWalkMode(true)}
-              className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition"
+              className="h-7 px-2.5 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
             >
               <Gamepad2 className="w-3.5 h-3.5" />
-              Đứng dậy đi FPS
+              Đi bộ FPS
             </button>
             {currentPovSeat &&
               (cameraMode === 'seat_view' ? (
                 <button
                   type="button"
                   onClick={() => enterSeatOrbit(currentPovSeat)}
-                  className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
+                  className="h-7 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Compass className="w-3.5 h-3.5" />
-                  Nhìn ngoài ghế
+                  Nhìn ngoài
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => sitInSeat(currentPovSeat, { keepFpsMode: false })}
-                  className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
+                  className="h-7 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   Ngồi thử
@@ -2455,7 +3189,7 @@ export default function SeatMap3D({
             <button
               type="button"
               onClick={goOverview}
-              className="px-3 py-1.5 rounded-lg bg-ptit hover:bg-ptit-dark text-xs font-bold cursor-pointer transition"
+              className="h-7 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium cursor-pointer transition-colors"
             >
               Toàn cảnh
             </button>
@@ -2463,61 +3197,64 @@ export default function SeatMap3D({
         </div>
       ) : null}
 
-      {/* Glassmorphic Hover Tooltip */}
+      {/* Minimal Flat Monochrome Hover Tooltip */}
       {hoveredInfo && (
         <div
-          className="pointer-events-none absolute z-20 px-3.5 py-2.5 rounded-xl bg-slate-950/90 backdrop-blur-md text-white text-xs shadow-2xl border border-white/15 max-w-[260px]"
+          className="pointer-events-none absolute z-20 px-3 py-2 rounded-lg bg-zinc-950 text-zinc-100 text-xs border border-zinc-800 shadow-lg max-w-[250px]"
           style={{
-            left: Math.min(tooltipPos.x + 14, (containerRef.current?.clientWidth || 600) - 265),
-            top: Math.max(12, tooltipPos.y - 78),
+            left: Math.min(tooltipPos.x + 14, (containerRef.current?.clientWidth || 600) - 255),
+            top: Math.max(12, tooltipPos.y - 74),
           }}
         >
           {hoveredInfo.type === 'seat' ? (
             <>
               <div className="flex items-center justify-between gap-2">
-                <span className="font-extrabold text-sm">{hoveredInfo.seat.code}</span>
-                <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    hoveredInfo.seat.isMaintenance
-                      ? 'bg-slate-500/30 text-slate-200'
-                      : hoveredInfo.seat.status === 'available'
-                      ? 'bg-emerald-500/25 text-emerald-300'
-                      : hoveredInfo.seat.status === 'pending_payment'
-                      ? 'bg-amber-500/25 text-amber-300'
-                      : 'bg-rose-500/25 text-rose-300'
-                  }`}
-                >
-                  {hoveredInfo.seat.isMaintenance ? 'Đang bảo trì' : getStatusLabel(hoveredInfo.seat.status)}
+                <span className="font-mono font-bold text-sm">{hoveredInfo.seat.code}</span>
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-zinc-300">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      hoveredInfo.seat.isMaintenance
+                        ? 'bg-zinc-400'
+                        : hoveredInfo.seat.status === 'available'
+                        ? 'bg-emerald-500'
+                        : hoveredInfo.seat.status === 'pending_payment'
+                        ? 'bg-amber-500'
+                        : 'bg-ptit'
+                    }`}
+                  />
+                  {hoveredInfo.seat.isMaintenance ? 'Bảo trì' : getStatusLabel(hoveredInfo.seat.status)}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-300 mt-0.5">{hoveredInfo.seat.zoneName}</div>
-              <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10px] text-slate-300">
-                {hoveredInfo.seat.hasPC && (
-                  <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200">🖥️ Có PC</span>
-                )}
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200">⚡ Ổ điện</span>
-                {hoveredInfo.seat.nearWindow && (
-                  <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200">🪟 Cửa sổ</span>
-                )}
-                <span className="ml-auto font-bold text-emerald-300">
+              <div className="text-[11px] text-zinc-400 mt-0.5">{hoveredInfo.seat.zoneName}</div>
+              <div className="flex items-center justify-between gap-2 mt-1.5 pt-1.5 border-t border-zinc-800 text-[10.5px] text-zinc-300 tabular-nums">
+                <span>
+                  {[
+                    hoveredInfo.seat.hasPC ? 'PC' : null,
+                    'Ổ điện',
+                    hoveredInfo.seat.nearWindow ? 'Cửa sổ' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                <span className="font-semibold text-white">
                   {formatVND(hoveredInfo.seat.pricePerHour)}/h
                 </span>
               </div>
             </>
           ) : hoveredInfo.type === 'locker' ? (
             <div className="flex items-center gap-2">
-              <DoorOpen className="w-4 h-4 text-amber-400 shrink-0" />
+              <DoorOpen className="w-4 h-4 text-zinc-300 shrink-0" />
               <div>
-                <div className="font-extrabold">Tủ đồ #{hoveredInfo.number}</div>
-                <div className="text-[11px] text-slate-300">
+                <div className="font-semibold">Tủ đồ #{hoveredInfo.number}</div>
+                <div className="text-[11px] text-zinc-400">
                   Nhấn để {hoveredInfo.isOpen ? 'đóng cửa tủ' : 'mở cửa tủ'}
                 </div>
               </div>
             </div>
           ) : (
             <div>
-              <div className="font-extrabold text-rose-300">Khu vực nhân viên</div>
-              <div className="text-[11px] text-slate-300 mt-0.5">{hoveredInfo.label}</div>
+              <div className="font-semibold text-zinc-100">Khu vực nhân viên</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">{hoveredInfo.label}</div>
             </div>
           )}
         </div>
