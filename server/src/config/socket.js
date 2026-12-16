@@ -1,14 +1,15 @@
 // server/src/config/socket.js
 import { Server } from 'socket.io';
-import { env } from './env.js';
+import { corsOrigin } from './env.js';
 
 let io = null;
 
 export function initSocket(httpServer) {
   io = new Server(httpServer, {
     cors: {
-      origin: env.CLIENT_ORIGIN,
+      origin: corsOrigin,
       methods: ['GET', 'POST', 'PATCH'],
+      credentials: true,
     },
   });
 
