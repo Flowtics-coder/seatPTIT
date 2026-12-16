@@ -1,6 +1,6 @@
 // client/src/components/SeatMap2D.jsx
-// Interactive architectural 2D floorplan with GPU-accelerated pan/zoom, auto-fit,
-// rich furniture illustrations, live zone occupancy pills & crisp hover tooltip.
+// Flat monochrome architectural 2D floorplan with direct-DOM GPU pan/zoom (0 React re-renders while panning!),
+// crisp semantic seat nodes, minimal hover tooltip & unified flat controls.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
@@ -20,22 +20,6 @@ import { formatVND, getStatusLabel } from '../utils/format.js';
 const BOARD_W = 1140;
 const BOARD_H = 790;
 
-const BOOK_STRIPE_COLORS = [
-  '#9f1239', '#1d4ed8', '#15803d', '#b45309', '#6d28d9', '#0e7490',
-  '#334155', '#c2410c', '#0f766e', '#a16207', '#be123c', '#1e40af',
-];
-
-function PlantBadge({ className = '' }) {
-  return (
-    <div
-      className={`pointer-events-none w-5 h-5 rounded-full bg-emerald-600/20 dark:bg-emerald-500/20 border border-emerald-600/40 flex items-center justify-center shadow-xs ${className}`}
-      aria-hidden="true"
-    >
-      <div className="w-3 h-3 rounded-full bg-gradient-to-br from-emerald-400 to-emerald-700 shadow-inner" />
-    </div>
-  );
-}
-
 export default function SeatMap2D({
   seats = [],
   selectedSeatCode,
@@ -45,15 +29,56 @@ export default function SeatMap2D({
   onFocus3DSeat,
 }) {
   const viewportRef = useRef(null);
-  const [transform, setTransform] = useState({ x: 0, y: 0, scale: 0.85 });
-  const transformRef = useRef(transform);
-  transformRef.current = transform;
+  const boardRef = useRef(null);
+  const zoomLabelRef = useRef(null);
+  const tooltipRef = useRef(null);
+
+  // Transform stored in ref for zero-jank 60-120fps pan/zoom without re-rendering 148 seats!
+  const transformRef = useRef({ x: 0, y: 0, scale: 0.85 });
+  const rafIdRef = useRef(0);
+  const dragStateRef = useRef({
+    active: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+    moved: false,
+  });
 
   const [isPanning, setIsPanning] = useState(false);
-  const [smoothAnim, setSmoothAnim] = useState(false);
   const [hoveredSeat, setHoveredSeat] = useState(null);
-  const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
-  const dragStateRef = useRef({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, moved: false });
+
+  const applyTransformDOM = useCallback((animate = false) => {
+    const board = boardRef.current;
+    const { x, y, scale } = transformRef.current;
+    if (board) {
+      board.style.transition = animate
+        ? 'transform 210ms cubic-bezier(0.16, 1, 0.3, 1)'
+        : 'none';
+      board.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+    }
+    if (zoomLabelRef.current) {
+      zoomLabelRef.current.textContent = `${Math.round(scale * 100)}%`;
+    }
+  }, []);
+
+  const scheduleApplyDOM = useCallback(
+    (animate = false) => {
+      if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = 0;
+        applyTransformDOM(animate);
+      });
+    },
+    [applyTransformDOM]
+  );
+
+  useEffect(
+    () => () => {
+      if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+    },
+    []
+  );
 
   const byZone = useMemo(
     () => ({
@@ -75,27 +100,26 @@ export default function SeatMap2D({
     };
   }, [byZone]);
 
-  // Fit architectural floorplan neatly inside safe area between top hint and bottom HUD pills
-  const fitToViewport = useCallback((animate = false) => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    const vw = vp.clientWidth;
-    const vh = vp.clientHeight;
-    if (!vw || !vh) return;
-    const padX = 28;
-    const padTop = 48;
-    const padBottom = 56;
-    const availW = Math.max(200, vw - padX * 2);
-    const availH = Math.max(200, vh - padTop - padBottom);
-    const nextScale = Math.max(0.42, Math.min(1.45, Math.min(availW / BOARD_W, availH / BOARD_H)));
-    const nextX = (vw - BOARD_W * nextScale) / 2;
-    const nextY = padTop + (availH - BOARD_H * nextScale) / 2;
-    if (animate) {
-      setSmoothAnim(true);
-      setTimeout(() => setSmoothAnim(false), 260);
-    }
-    setTransform({ x: nextX, y: nextY, scale: nextScale });
-  }, []);
+  const fitToViewport = useCallback(
+    (animate = false) => {
+      const vp = viewportRef.current;
+      if (!vp) return;
+      const vw = vp.clientWidth;
+      const vh = vp.clientHeight;
+      if (!vw || !vh) return;
+      const padX = 24;
+      const padTop = 44;
+      const padBottom = 52;
+      const availW = Math.max(200, vw - padX * 2);
+      const availH = Math.max(200, vh - padTop - padBottom);
+      const nextScale = Math.max(0.42, Math.min(1.45, Math.min(availW / BOARD_W, availH / BOARD_H)));
+      const nextX = (vw - BOARD_W * nextScale) / 2;
+      const nextY = padTop + (availH - BOARD_H * nextScale) / 2;
+      transformRef.current = { x: nextX, y: nextY, scale: nextScale };
+      applyTransformDOM(animate);
+    },
+    [applyTransformDOM]
+  );
 
   useEffect(() => {
     fitToViewport(false);
@@ -106,37 +130,37 @@ export default function SeatMap2D({
     return () => ro.disconnect();
   }, [fitToViewport, isFullscreen]);
 
-  // Smooth zoom centered on cursor or viewport center
-  const zoomAt = useCallback((factor, clientX = null, clientY = null, animate = false) => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    const rect = vp.getBoundingClientRect();
-    const cx = clientX != null ? clientX - rect.left : rect.width / 2;
-    const cy = clientY != null ? clientY - rect.top : rect.height / 2;
+  const zoomAt = useCallback(
+    (factor, clientX = null, clientY = null, animate = false) => {
+      const vp = viewportRef.current;
+      if (!vp) return;
+      const rect = vp.getBoundingClientRect();
+      const cx = clientX != null ? clientX - rect.left : rect.width / 2;
+      const cy = clientY != null ? clientY - rect.top : rect.height / 2;
 
-    if (animate) {
-      setSmoothAnim(true);
-      setTimeout(() => setSmoothAnim(false), 220);
-    }
-
-    setTransform((prev) => {
+      const prev = transformRef.current;
       const nextScale = Math.max(0.45, Math.min(2.4, prev.scale * factor));
       const ratio = nextScale / prev.scale;
-      return {
+      transformRef.current = {
         scale: nextScale,
         x: cx - (cx - prev.x) * ratio,
         y: cy - (cy - prev.y) * ratio,
       };
-    });
-  }, []);
+      if (animate) {
+        applyTransformDOM(true);
+      } else {
+        scheduleApplyDOM(false);
+      }
+    },
+    [applyTransformDOM, scheduleApplyDOM]
+  );
 
-  // Native non-passive wheel listener for smooth zoom without page scroll
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
     const onWheel = (e) => {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const factor = e.deltaY < 0 ? 1.11 : 0.9;
       zoomAt(factor, e.clientX, e.clientY, false);
     };
     vp.addEventListener('wheel', onWheel, { passive: false });
@@ -145,7 +169,6 @@ export default function SeatMap2D({
 
   const handlePointerDown = (e) => {
     if (e.button !== 0) return;
-    // Allow clicking seat buttons normally; dragging anywhere pans smoothly
     dragStateRef.current = {
       active: true,
       startX: e.clientX,
@@ -158,9 +181,11 @@ export default function SeatMap2D({
 
   const handlePointerMove = (e) => {
     const vp = viewportRef.current;
-    if (vp) {
+    if (vp && tooltipRef.current) {
       const rect = vp.getBoundingClientRect();
-      setTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+      const tx = Math.min(e.clientX - rect.left + 14, rect.width - 246);
+      const ty = Math.max(10, e.clientY - rect.top - 84);
+      tooltipRef.current.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
     }
 
     const d = dragStateRef.current;
@@ -173,8 +198,9 @@ export default function SeatMap2D({
       setHoveredSeat(null);
     }
     if (d.moved) {
-      setSmoothAnim(false);
-      setTransform((prev) => ({ ...prev, x: d.origX + dx, y: d.origY + dy }));
+      transformRef.current.x = d.origX + dx;
+      transformRef.current.y = d.origY + dy;
+      scheduleApplyDOM(false);
     }
   };
 
@@ -183,28 +209,28 @@ export default function SeatMap2D({
     setIsPanning(false);
   };
 
-  // Architectural top-down chair node with directional backrest trim!
+  // Flat architectural seat node (matte semantic fill, zero 3D gradients or drop-shadows)
   const renderSeatNode = (seat, { compact = false, backrest = 'top' } = {}) => {
     if (!seat) return null;
     const isSelected = selectedSeatCode === seat.code;
     const isMatched = !matchedSeatCodes || matchedSeatCodes.has(seat.code);
 
     const statusClasses = seat.isMaintenance
-      ? 'bg-gradient-to-b from-slate-400 to-slate-500 dark:from-slate-600 dark:to-slate-700 text-white border-slate-600/80'
+      ? 'bg-zinc-400 dark:bg-zinc-700 text-white border-zinc-500/60 dark:border-zinc-600'
       : seat.status === 'available'
-      ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white border-emerald-700/70'
+      ? 'bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-600 text-white border-emerald-700/70 dark:border-emerald-600/80'
       : seat.status === 'pending_payment'
-      ? 'bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 border-amber-600/70'
-      : 'bg-gradient-to-b from-rose-500 to-rose-700 hover:from-rose-400 hover:to-rose-600 text-white border-rose-800/80';
+      ? 'bg-amber-500 hover:bg-amber-600 text-zinc-950 border-amber-600/80'
+      : 'bg-ptit hover:bg-ptit-dark text-white border-ptit-dark/80';
 
     const backTrimPos =
       backrest === 'top'
-        ? 'top-0 left-1 right-1 h-[3px] rounded-b'
+        ? 'top-0 left-1.5 right-1.5 h-[2px]'
         : backrest === 'bottom'
-        ? 'bottom-0 left-1 right-1 h-[3px] rounded-t'
+        ? 'bottom-0 left-1.5 right-1.5 h-[2px]'
         : backrest === 'left'
-        ? 'left-0 top-1 bottom-1 w-[3px] rounded-r'
-        : 'right-0 top-1 bottom-1 w-[3px] rounded-l';
+        ? 'left-0 top-1.5 bottom-1.5 w-[2px]'
+        : 'right-0 top-1.5 bottom-1.5 w-[2px]';
 
     return (
       <button
@@ -223,24 +249,23 @@ export default function SeatMap2D({
           if (!dragStateRef.current.moved) setHoveredSeat(seat);
         }}
         onMouseLeave={() => setHoveredSeat((cur) => (cur?.code === seat.code ? null : cur))}
-        className={`group relative rounded-lg border font-extrabold tracking-tight shadow-xs transition-all duration-150 cursor-pointer flex items-center justify-center select-none hover:-translate-y-0.5 hover:shadow-md hover:z-20 active:scale-95 ${
+        className={`relative rounded-md border font-mono font-semibold tracking-tight transition-[background-color,opacity,transform] duration-150 cursor-pointer flex items-center justify-center select-none active:scale-95 ${
           compact ? 'h-7 text-[9.5px] px-0.5' : 'h-8 text-[10.5px] px-1'
-        } ${statusClasses} ${isMatched ? 'opacity-100' : 'opacity-20 scale-95'} ${
+        } ${statusClasses} ${isMatched ? 'opacity-100' : 'opacity-15'} ${
           seat.isMine
-            ? 'ring-2 ring-offset-1 ring-ptit dark:ring-offset-slate-900 z-10'
+            ? 'ring-2 ring-offset-1 ring-ptit dark:ring-offset-[#111113] z-10'
             : isSelected
-            ? 'ring-2 ring-offset-1 ring-sky-400 dark:ring-sky-300 dark:ring-offset-slate-900 scale-105 z-20 shadow-lg'
+            ? 'ring-2 ring-offset-1 ring-zinc-950 dark:ring-white dark:ring-offset-[#111113] z-20'
             : ''
         }`}
       >
-        {/* Top-down ergonomic backrest silhouette */}
         <span
-          className={`pointer-events-none absolute bg-slate-950/35 dark:bg-black/45 ${backTrimPos}`}
+          className={`pointer-events-none absolute bg-black/25 ${backTrimPos}`}
           aria-hidden="true"
         />
-        <span className="relative z-10 drop-shadow-[0_1px_1px_rgba(0,0,0,0.25)]">{seat.code}</span>
+        <span className="relative z-10">{seat.code}</span>
         {seat.isMine && (
-          <span className="absolute -top-1.5 -right-1 w-2.5 h-2.5 rounded-full bg-ptit border border-white shadow-xs animate-pulse" />
+          <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-ptit ring-2 ring-white dark:ring-[#111113]" />
         )}
       </button>
     );
@@ -263,31 +288,15 @@ export default function SeatMap2D({
   const renderBookshelfStrip = (num) => (
     <div
       key={`bs-${num}`}
-      className="relative h-9 rounded-lg bg-gradient-to-r from-[#7c4f2b] via-[#915f37] to-[#7c4f2b] dark:from-[#4b2e19] dark:via-[#5e3a20] dark:to-[#4b2e19] border-2 border-[#4e3018] dark:border-[#362010] shadow-md flex flex-col justify-between overflow-hidden px-1.5 py-0.5"
+      className="h-9 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 px-2.5 flex items-center justify-between"
     >
-      {/* Top book-spine row */}
-      <div className="flex items-center gap-[2px] opacity-85">
-        {Array.from({ length: 16 }).map((_, i) => (
-          <span
-            key={i}
-            className="h-[3px] flex-1 rounded-[1px]"
-            style={{ backgroundColor: BOOK_STRIPE_COLORS[(i + num * 3) % BOOK_STRIPE_COLORS.length] }}
-          />
-        ))}
-      </div>
-      {/* Center wooden spine label */}
-      <div className="flex items-center justify-center gap-1 text-[9.5px] font-extrabold text-amber-100 drop-shadow-xs leading-none">
-        <BookOpen className="w-3 h-3 text-amber-200 shrink-0" />
+      <div className="flex items-center gap-1.5 text-[9.5px] font-semibold text-zinc-700 dark:text-zinc-300 tracking-wide">
+        <BookOpen className="w-3 h-3 text-zinc-500 dark:text-zinc-400 shrink-0" />
         <span>KỆ SÁCH #{num}</span>
       </div>
-      {/* Bottom book-spine row */}
-      <div className="flex items-center gap-[2px] opacity-85">
-        {Array.from({ length: 16 }).map((_, i) => (
-          <span
-            key={i}
-            className="h-[3px] flex-1 rounded-[1px]"
-            style={{ backgroundColor: BOOK_STRIPE_COLORS[(i * 2 + num) % BOOK_STRIPE_COLORS.length] }}
-          />
+      <div className="flex items-center gap-[3px] opacity-40" aria-hidden="true">
+        {Array.from({ length: 10 }).map((_, i) => (
+          <span key={i} className="w-[2px] h-3.5 bg-zinc-500 dark:bg-zinc-400 rounded-full" />
         ))}
       </div>
     </div>
@@ -300,50 +309,44 @@ export default function SeatMap2D({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}
-      className={`relative w-full h-full min-h-[420px] overflow-hidden select-none bg-[#e9e3d7] dark:bg-[#0b1120] ${
-        isFullscreen ? 'rounded-none border-0' : 'rounded-2xl border border-slate-200 dark:border-slate-800'
+      className={`relative w-full h-full min-h-[420px] overflow-hidden select-none bg-[#F1F1F3] dark:bg-[#0B0B0D] ${
+        isFullscreen ? 'rounded-none border-0' : 'rounded-xl border border-zinc-200 dark:border-zinc-800'
       } ${isPanning ? 'cursor-grabbing' : 'cursor-grab'}`}
       style={{
         backgroundImage:
-          'radial-gradient(circle at 1px 1px, rgba(100,116,139,0.16) 1px, transparent 0)',
+          'radial-gradient(circle at 1px 1px, rgba(113,113,122,0.16) 1px, transparent 0)',
         backgroundSize: '20px 20px',
       }}
     >
-      {/* GPU-accelerated transformed architectural floorplan canvas */}
+      {/* Direct-DOM GPU-accelerated architectural blueprint board */}
       <div
-        className={`origin-top-left will-change-transform ${
-          smoothAnim ? 'transition-transform duration-200 ease-out' : ''
-        }`}
+        ref={boardRef}
+        className="origin-top-left will-change-transform"
         style={{
           width: `${BOARD_W}px`,
           height: `${BOARD_H}px`,
-          transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})`,
+          transform: 'translate3d(0px, 0px, 0) scale(0.85)',
         }}
       >
-        {/* Architectural Room Enclosure (40m x 28m proportional layout) */}
+        {/* Flat Monochrome Architectural Room Shell */}
         <div
-          className="relative w-full h-full rounded-[26px] border-[6px] border-slate-800 dark:border-slate-600 bg-[#f6f1e7] dark:bg-[#0f172a] p-4 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.35)] flex flex-col justify-between gap-3"
+          className="relative w-full h-full rounded-2xl border-[3px] border-zinc-800 dark:border-zinc-700 bg-white dark:bg-[#111113] p-4 flex flex-col justify-between gap-3"
           style={{
             backgroundImage:
-              'linear-gradient(to right, rgba(148,136,118,0.11) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,136,118,0.11) 1px, transparent 1px)',
+              'linear-gradient(to right, rgba(113,113,122,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(113,113,122,0.06) 1px, transparent 1px)',
             backgroundSize: '36px 36px',
           }}
         >
-          {/* Decorative architectural corner plants */}
-          <PlantBadge className="absolute top-1.5 left-1.5 z-10" />
-          <PlantBadge className="absolute bottom-1.5 left-1.5 z-10" />
-          <PlantBadge className="absolute top-1.5 right-1.5 z-10" />
-
           {/* BAND 1 (TOP): PTIT PC | KHU BÀN ĐÔI + 6 KỆ SÁCH | TRUNG TÂM THÔNG TIN */}
           <div className="grid grid-cols-12 gap-3 items-stretch">
-            {/* PTIT PC (24 ghế • 3 bàn liền có PC) */}
-            <div className="col-span-3 rounded-2xl bg-sky-100/75 dark:bg-sky-950/45 border border-sky-300/80 dark:border-sky-800/70 p-2.5 shadow-sm flex flex-col justify-between gap-2">
+            {/* PTIT PC (24 ghế) */}
+            <div className="col-span-3 rounded-xl bg-zinc-50 dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 p-2.5 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-[10.5px] font-extrabold text-sky-950 dark:text-sky-100 flex items-center gap-1">
-                  <Monitor className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 flex items-center gap-1">
+                  <Monitor className="w-3.5 h-3.5 text-zinc-500" />
                   PTIT PC (24)
                 </span>
-                <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-[9px] font-extrabold">
+                <span className="text-[9.5px] font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums">
                   {zoneAvail.PTIT_PC}/24 trống
                 </span>
               </div>
@@ -354,12 +357,11 @@ export default function SeatMap2D({
                     <div className="grid grid-cols-4 gap-1">
                       {tb.top.map((s) => renderSeatNode(s, { compact: true, backrest: 'top' }))}
                     </div>
-                    {/* Wood table surface with 4 miniature PC monitor bars */}
-                    <div className="relative h-4 rounded-md bg-gradient-to-b from-[#d2a679] to-[#b88655] dark:from-[#7c5534] dark:to-[#634125] border border-[#8c5d33]/60 shadow-inner flex items-center justify-around px-2">
+                    <div className="h-3.5 rounded bg-zinc-200/90 dark:bg-zinc-800 border border-zinc-300/80 dark:border-zinc-700 flex items-center justify-around px-2">
                       {[0, 1, 2, 3].map((m) => (
                         <span
                           key={m}
-                          className="w-5 h-1.5 rounded-[2px] bg-slate-900/85 border border-sky-400/50"
+                          className="w-5 h-1 rounded-full bg-zinc-500 dark:bg-zinc-500"
                           title="Màn hình PC PTIT"
                         />
                       ))}
@@ -372,16 +374,15 @@ export default function SeatMap2D({
               </div>
             </div>
 
-            {/* CENTER TOP: KHU BÀN ĐÔI 12 CHỖ + 6 KỆ SÁCH RỘNG */}
+            {/* CENTER TOP: KHU BÀN ĐÔI 12 CHỖ + 6 KỆ SÁCH */}
             <div className="col-span-6 flex flex-col justify-between gap-2.5">
-              {/* KHU BÀN ĐÔI (6 cặp vách ngăn kín) */}
-              <div className="rounded-2xl bg-indigo-100/75 dark:bg-indigo-950/45 border border-indigo-300/80 dark:border-indigo-800/70 p-2.5 shadow-sm space-y-2">
+              <div className="rounded-xl bg-zinc-50 dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-extrabold text-indigo-950 dark:text-indigo-100 flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-amber-500" />
-                    KHU BÀN ĐÔI • 12 CHỖ (6 CẶP VÁCH KÍN)
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 text-zinc-500" />
+                    KHU BÀN ĐÔI · 12 CHỖ (6 CẶP VÁCH KÍN)
                   </span>
-                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-[9px] font-extrabold">
+                  <span className="text-[9.5px] font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums">
                     {zoneAvail.PC_12}/12 trống
                   </span>
                 </div>
@@ -389,13 +390,13 @@ export default function SeatMap2D({
                   {pcPairs.map((pair, idx) => (
                     <div
                       key={idx}
-                      className="p-1 rounded-xl bg-gradient-to-b from-[#e4c8a6]/90 to-[#cda77d]/90 dark:from-[#473322] dark:to-[#382719] border border-[#9e7248]/50 shadow-xs flex items-center justify-between gap-0.5"
+                      className="p-1 rounded-lg bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-300/80 dark:border-zinc-700 flex items-center justify-between gap-0.5"
                     >
                       <div className="min-w-0 flex-1">
                         {renderSeatNode(pair[0], { compact: true, backrest: 'left' })}
                       </div>
                       <div
-                        className="w-1.5 h-7 rounded-sm bg-slate-800 dark:bg-slate-300 shadow-xs shrink-0"
+                        className="w-1 h-7 rounded-full bg-zinc-600 dark:bg-zinc-400 shrink-0"
                         title="Vách ngăn tiêu âm kín 100%"
                       />
                       <div className="min-w-0 flex-1">
@@ -406,11 +407,11 @@ export default function SeatMap2D({
                 </div>
               </div>
 
-              {/* 6 KỆ SÁCH RỘNG NẰM NGANG (2 cột x 3 hàng) */}
-              <div className="grid grid-cols-[1fr_44px_1fr] gap-2 items-stretch px-1">
+              {/* 6 KỆ SÁCH NẰM NGANG */}
+              <div className="grid grid-cols-[1fr_42px_1fr] gap-2 items-stretch px-0.5">
                 <div className="space-y-2">{[1, 3, 5].map(renderBookshelfStrip)}</div>
-                <div className="rounded-xl border border-dashed border-amber-500/60 dark:border-amber-700/60 bg-amber-50/45 dark:bg-slate-900/40 flex items-center justify-center">
-                  <span className="text-[8.5px] font-extrabold tracking-[0.25em] text-amber-800/80 dark:text-amber-300/80 [writing-mode:vertical-rl]">
+                <div className="rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center">
+                  <span className="text-[8.5px] font-semibold tracking-[0.24em] text-zinc-400 dark:text-zinc-500 [writing-mode:vertical-rl]">
                     LỐI ĐI
                   </span>
                 </div>
@@ -418,58 +419,47 @@ export default function SeatMap2D({
               </div>
             </div>
 
-            {/* TRUNG TÂM THÔNG TIN (Top-Right, L-Counter + 2 NV) */}
-            <div className="col-span-3 rounded-2xl bg-slate-200/80 dark:bg-slate-800/75 border-2 border-slate-300 dark:border-slate-700 p-3 shadow-sm flex flex-col justify-between relative overflow-hidden">
-              <div className="flex items-center justify-between">
-                <span className="text-[10.5px] font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1">
-                  <ShieldCheck className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-                  TRUNG TÂM THÔNG TIN
-                </span>
-              </div>
+            {/* TRUNG TÂM THÔNG TIN */}
+            <div className="col-span-3 rounded-xl bg-zinc-50 dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 p-3 flex flex-col justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-zinc-500" />
+                TRUNG TÂM THÔNG TIN
+              </span>
 
-              {/* Architectural L-shaped desk counter graphic */}
               <div className="my-2 flex-1 flex flex-col items-center justify-center gap-2">
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-3">
                   {['NV1', 'NV2'].map((nv) => (
                     <div
                       key={nv}
-                      className="w-9 h-8 rounded-lg bg-slate-800 dark:bg-slate-950 text-white border border-slate-600 shadow-sm flex flex-col items-center justify-center"
+                      className="w-9 h-7 rounded-md bg-zinc-900 dark:bg-zinc-200 text-white dark:text-zinc-950 flex items-center justify-center text-[9px] font-bold"
                     >
-                      <span className="text-[9px] font-extrabold">{nv}</span>
+                      {nv}
                     </div>
                   ))}
                 </div>
-                <div className="w-full h-7 rounded-xl bg-gradient-to-r from-[#d2a679] via-[#e2c29d] to-[#d2a679] dark:from-[#6b482b] dark:to-[#5a3b22] border-2 border-slate-400/70 dark:border-slate-600 shadow-inner flex items-center justify-around px-4">
-                  <span className="w-6 h-1.5 rounded bg-slate-900 border border-sky-400/60" />
-                  <span className="w-6 h-1.5 rounded bg-slate-900 border border-sky-400/60" />
+                <div className="w-full h-6 rounded-md bg-zinc-200 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 flex items-center justify-around px-4">
+                  <span className="w-6 h-1 rounded-full bg-zinc-500" />
+                  <span className="w-6 h-1 rounded-full bg-zinc-500" />
                 </div>
               </div>
 
-              <div className="text-[9px] text-center font-semibold text-slate-500 dark:text-slate-400">
-                Quầy hỗ trợ • Hướng về Receptionist
+              <div className="text-[9px] text-center font-medium text-zinc-400 dark:text-zinc-500">
+                Quầy hỗ trợ · Không đặt chỗ
               </div>
             </div>
           </div>
 
-          {/* BAND 2 (MIDDLE): KHU GHẾ ĐƠN (96 GHẾ) | 16 NGĂN TỦ ĐỒ LIỀN MẠCH */}
+          {/* BAND 2 (MIDDLE): KHU GHẾ ĐƠN (96 GHẾ) | 16 NGĂN TỦ ĐỒ */}
           <div className="grid grid-cols-12 gap-3 items-stretch flex-1">
-            {/* KHU GHẾ ĐƠN (96 GHẾ) */}
-            <div className="col-span-10 rounded-2xl bg-emerald-100/65 dark:bg-emerald-950/35 border border-emerald-300/80 dark:border-emerald-800/60 p-2.5 shadow-sm flex flex-col justify-between gap-2">
-              <div className="flex items-center justify-between text-[10.5px] font-extrabold text-emerald-950 dark:text-emerald-100">
-                <span className="flex items-center gap-1.5">
-                  KHU GHẾ ĐƠN (96 GHẾ • 3 DÃY BÀN GỖ BO GÓC • LỐI ĐI GIỮA)
+            <div className="col-span-10 rounded-xl bg-zinc-50 dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 p-2.5 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200">
+                <span>KHU GHẾ ĐƠN (96 GHẾ · 3 DÃY BÀN ĐÔI · LỐI ĐI GIỮA)</span>
+                <span className="font-semibold text-zinc-500 dark:text-zinc-400 normal-case tracking-normal tabular-nums">
+                  {zoneAvail.GHE_DON}/96 trống
                 </span>
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 text-[9.5px] font-extrabold">
-                    {zoneAvail.GHE_DON}/96 trống
-                  </span>
-                  <span className="text-[9.5px] font-semibold opacity-75 flex items-center gap-1">
-                    <Zap className="w-3 h-3 text-amber-500" /> Nhấp đúp để vào 3D
-                  </span>
-                </div>
               </div>
 
-              <div className="grid grid-cols-[1fr_54px_1fr] gap-2 items-stretch flex-1">
+              <div className="grid grid-cols-[1fr_48px_1fr] gap-2 items-stretch flex-1">
                 {/* CỤM BÊN TRÁI */}
                 <div className="flex flex-col justify-between gap-2">
                   {[0, 1, 2].map((bankIdx) => {
@@ -482,8 +472,8 @@ export default function SeatMap2D({
                         <div className="grid grid-cols-8 gap-1">
                           {topLeft.map((s) => renderSeatNode(s, { compact: true, backrest: 'top' }))}
                         </div>
-                        <div className="h-4 rounded-full bg-gradient-to-b from-[#d8ae80] to-[#bc8b59] dark:from-[#7a5433] dark:to-[#5e3f25] border border-[#8e6036]/60 shadow-inner text-[8.5px] font-extrabold text-amber-950 dark:text-amber-100 flex items-center justify-center tracking-wider">
-                          DÃY #{bankIdx + 1} • TRÁI • ⚡ Ổ ĐIỆN
+                        <div className="h-4 rounded-full bg-zinc-200/85 dark:bg-zinc-800 border border-zinc-300/80 dark:border-zinc-700 text-[8.5px] font-semibold text-zinc-600 dark:text-zinc-400 flex items-center justify-center tracking-wider">
+                          DÃY #{bankIdx + 1} · TRÁI · Ổ ĐIỆN
                         </div>
                         <div className="grid grid-cols-8 gap-1">
                           {botLeft.map((s) => renderSeatNode(s, { compact: true, backrest: 'bottom' }))}
@@ -494,17 +484,17 @@ export default function SeatMap2D({
                 </div>
 
                 {/* LỐI ĐI DỌC GIỮA */}
-                <div className="rounded-xl border-2 border-dashed border-emerald-500/55 dark:border-emerald-700/60 bg-white/45 dark:bg-slate-900/40 flex flex-col items-center justify-around py-2">
-                  <span className="text-[8.5px] font-extrabold tracking-widest text-emerald-800 dark:text-emerald-300">
+                <div className="rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 flex flex-col items-center justify-around py-2">
+                  <span className="text-[8px] font-semibold tracking-widest text-zinc-400 dark:text-zinc-500">
                     LỐI ĐI
                   </span>
-                  <div className="h-14 w-0.5 bg-emerald-500/40 rounded-full" />
-                  <span className="text-[8.5px] font-extrabold tracking-widest text-emerald-800 dark:text-emerald-300">
-                    GIỮA
-                  </span>
-                  <div className="h-14 w-0.5 bg-emerald-500/40 rounded-full" />
-                  <span className="text-[8.5px] font-extrabold tracking-widest text-emerald-800 dark:text-emerald-300">
+                  <div className="h-12 w-px bg-zinc-300 dark:bg-zinc-700" />
+                  <span className="text-[8px] font-semibold tracking-widest text-zinc-400 dark:text-zinc-500">
                     2.2M
+                  </span>
+                  <div className="h-12 w-px bg-zinc-300 dark:bg-zinc-700" />
+                  <span className="text-[8px] font-semibold tracking-widest text-zinc-400 dark:text-zinc-500">
+                    GIỮA
                   </span>
                 </div>
 
@@ -520,8 +510,8 @@ export default function SeatMap2D({
                         <div className="grid grid-cols-8 gap-1">
                           {topRight.map((s) => renderSeatNode(s, { compact: true, backrest: 'top' }))}
                         </div>
-                        <div className="h-4 rounded-full bg-gradient-to-b from-[#d8ae80] to-[#bc8b59] dark:from-[#7a5433] dark:to-[#5e3f25] border border-[#8e6036]/60 shadow-inner text-[8.5px] font-extrabold text-amber-950 dark:text-amber-100 flex items-center justify-center tracking-wider">
-                          DÃY #{bankIdx + 1} • PHẢI • ⚡ Ổ ĐIỆN
+                        <div className="h-4 rounded-full bg-zinc-200/85 dark:bg-zinc-800 border border-zinc-300/80 dark:border-zinc-700 text-[8.5px] font-semibold text-zinc-600 dark:text-zinc-400 flex items-center justify-center tracking-wider">
+                          DÃY #{bankIdx + 1} · PHẢI · Ổ ĐIỆN
                         </div>
                         <div className="grid grid-cols-8 gap-1">
                           {botRight.map((s) => renderSeatNode(s, { compact: true, backrest: 'bottom' }))}
@@ -533,28 +523,28 @@ export default function SeatMap2D({
               </div>
             </div>
 
-            {/* 16 NGĂN TỦ ĐỒ LIỀN MẠCH (#01 - #16) DỌC TƯỜNG PHẢI */}
+            {/* 16 NGĂN TỦ ĐỒ */}
             <div className="col-span-2 flex justify-end">
-              <div className="w-[104px] rounded-2xl bg-slate-200/90 dark:bg-slate-800/90 border-2 border-slate-400/80 dark:border-slate-600 p-2 shadow-sm flex flex-col justify-between">
+              <div className="w-[104px] rounded-xl bg-zinc-50 dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 p-2 flex flex-col justify-between">
                 <div className="text-center">
-                  <div className="text-[10px] font-extrabold text-slate-800 dark:text-slate-100 leading-none">
+                  <div className="text-[9.5px] font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 leading-none">
                     TỦ ĐỒ
                   </div>
-                  <div className="text-[8px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">
-                    16 NGĂN LIỀN
+                  <div className="text-[8px] font-medium text-zinc-400 dark:text-zinc-500 mt-0.5">
+                    16 NGĂN
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-1 my-1.5 flex-1">
                   {Array.from({ length: 16 }).map((_, idx) => (
                     <div
                       key={idx}
-                      className="rounded bg-gradient-to-r from-slate-300 to-slate-400/90 dark:from-slate-700 dark:to-slate-600 border border-slate-500/50 flex items-center justify-center text-[8px] font-extrabold text-slate-800 dark:text-slate-100 shadow-2xs"
+                      className="rounded bg-zinc-200/80 dark:bg-zinc-800 border border-zinc-300/70 dark:border-zinc-700 flex items-center justify-center font-mono text-[8px] font-semibold text-zinc-600 dark:text-zinc-300"
                     >
                       {String(idx + 1).padStart(2, '0')}
                     </div>
                   ))}
                 </div>
-                <div className="text-[8px] text-center font-bold text-slate-600 dark:text-slate-300">
+                <div className="text-[8px] text-center font-medium text-zinc-400 dark:text-zinc-500">
                   Mở được ở 3D
                 </div>
               </div>
@@ -563,14 +553,13 @@ export default function SeatMap2D({
 
           {/* BAND 3 (BOTTOM): KHU ĐỐI DIỆN CỬA SỔ | RECEPTIONIST | CỬA RA VÀO */}
           <div className="grid grid-cols-[15fr_5fr_4fr] gap-3 items-stretch">
-            {/* KHU ĐỐI DIỆN CỬA SỔ (16 GHẾ) */}
-            <div className="rounded-2xl bg-purple-100/75 dark:bg-purple-950/40 border border-purple-300/80 dark:border-purple-800/60 p-2.5 shadow-sm flex flex-col justify-between gap-1.5">
+            <div className="rounded-xl bg-zinc-50 dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 p-2.5 flex flex-col justify-between gap-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[10.5px] font-extrabold text-purple-950 dark:text-purple-100 flex items-center gap-1">
-                  <SunMedium className="w-3.5 h-3.5 text-amber-500" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 flex items-center gap-1">
+                  <SunMedium className="w-3.5 h-3.5 text-zinc-500" />
                   KHU ĐỐI DIỆN CỬA SỔ (16 GHẾ)
                 </span>
-                <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-[9px] font-extrabold">
+                <span className="text-[9.5px] font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums">
                   {zoneAvail.CUA_SO}/16 trống
                 </span>
               </div>
@@ -580,141 +569,149 @@ export default function SeatMap2D({
               >
                 {byZone.CUA_SO.map((s) => renderSeatNode(s, { compact: true, backrest: 'top' }))}
               </div>
-              {/* Luminous panoramic window glass bar */}
-              <div className="h-3.5 rounded-full bg-gradient-to-r from-sky-300 via-cyan-200 to-sky-300 dark:from-sky-800 dark:via-cyan-700 dark:to-sky-800 border border-sky-400/90 dark:border-sky-500/70 text-[8.5px] font-extrabold text-sky-950 dark:text-sky-100 flex items-center justify-center tracking-[0.2em] shadow-[0_0_12px_rgba(56,189,248,0.35)]">
+              <div className="h-3.5 rounded bg-zinc-200/90 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-[8.5px] font-semibold text-zinc-600 dark:text-zinc-400 flex items-center justify-center tracking-[0.22em]">
                 CỬA SỔ KÍNH TOÀN CẢNH
               </div>
             </div>
 
             {/* KHU RECEPTIONIST */}
-            <div className="p-2.5 rounded-2xl bg-rose-50/90 dark:bg-rose-950/45 border-2 border-ptit/50 shadow-sm flex flex-col items-center justify-between text-center gap-1">
-              <div className="text-[10.5px] font-extrabold text-ptit dark:text-rose-300">
-                KHU RECEPTIONIST
+            <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-[#16161A] border border-zinc-200 dark:border-zinc-800 flex flex-col items-center justify-between text-center gap-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200">
+                RECEPTIONIST
               </div>
-              <div className="w-full h-3.5 rounded-lg bg-gradient-to-r from-[#d2a679] to-[#be8d5c] dark:from-[#724e2f] dark:to-[#5c3d23] border border-amber-700/50 flex items-center justify-around px-3">
-                <span className="w-4 h-1 rounded bg-slate-900" />
-                <span className="w-4 h-1 rounded bg-slate-900" />
+              <div className="w-full h-3 rounded bg-zinc-200 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 flex items-center justify-around px-3">
+                <span className="w-4 h-0.5 rounded-full bg-zinc-500" />
+                <span className="w-4 h-0.5 rounded-full bg-zinc-500" />
               </div>
               <div className="flex items-center justify-center gap-2">
-                <span className="px-2 py-0.5 rounded-md bg-slate-800 text-white text-[9px] font-bold">NV1</span>
-                <span className="px-2 py-0.5 rounded-md bg-slate-800 text-white text-[9px] font-bold">NV2</span>
+                <span className="px-2 py-0.5 rounded bg-zinc-900 dark:bg-zinc-200 text-white dark:text-zinc-950 text-[8.5px] font-bold">
+                  NV1
+                </span>
+                <span className="px-2 py-0.5 rounded bg-zinc-900 dark:bg-zinc-200 text-white dark:text-zinc-950 text-[8.5px] font-bold">
+                  NV2
+                </span>
               </div>
-              <div className="text-[8.5px] text-slate-600 dark:text-slate-300 font-medium">
-                Quầy lễ tân (Không đặt chỗ)
+              <div className="text-[8.5px] text-zinc-400 dark:text-zinc-500 font-medium">
+                Quầy lễ tân · Không đặt chỗ
               </div>
             </div>
 
-            {/* CỬA RA VÀO (Double swing architectural door arcs) */}
-            <div className="relative rounded-2xl bg-slate-900 dark:bg-slate-800 text-white p-2.5 flex flex-col items-center justify-center gap-1 font-extrabold tracking-wide shadow-md overflow-hidden border border-slate-700">
-              <div className="absolute -bottom-3 left-2 w-10 h-10 rounded-full border-2 border-dashed border-rose-400/50 pointer-events-none" />
-              <div className="absolute -bottom-3 right-2 w-10 h-10 rounded-full border-2 border-dashed border-rose-400/50 pointer-events-none" />
-              <DoorOpen className="w-5 h-5 text-rose-400" />
-              <span className="text-[11px]">CỬA RA VÀO</span>
-              <span className="text-[8.5px] font-semibold text-slate-300">Cửa kính đôi</span>
+            {/* CỬA RA VÀO */}
+            <div className="relative rounded-xl bg-zinc-900 dark:bg-zinc-800 text-zinc-100 p-2.5 flex flex-col items-center justify-center gap-1 font-semibold tracking-wide overflow-hidden border border-zinc-800 dark:border-zinc-700">
+              <div className="absolute -bottom-3 left-2 w-10 h-10 rounded-full border border-dashed border-zinc-600 pointer-events-none" />
+              <div className="absolute -bottom-3 right-2 w-10 h-10 rounded-full border border-dashed border-zinc-600 pointer-events-none" />
+              <DoorOpen className="w-4 h-4 text-zinc-300" />
+              <span className="text-[10.5px] tracking-wider">CỬA RA VÀO</span>
+              <span className="text-[8.5px] font-normal text-zinc-400">Cửa kính đôi</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Floating Top-Left Interactive Hint */}
-      <div className="pointer-events-none absolute top-3 left-3 z-20 hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-sm text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-        <Move className="w-3.5 h-3.5 text-ptit" />
-        <span>Kéo để di chuyển • Lăn chuột phóng to • Nhấp đúp ghế mở góc nhìn 3D</span>
+      {/* Quiet Top-Left Hint Pill */}
+      <div className="pointer-events-none absolute top-3 left-3 z-20 hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/90 dark:bg-[#141417]/90 backdrop-blur-xs border border-zinc-200 dark:border-zinc-800 text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+        <Move className="w-3 h-3 text-zinc-400" />
+        <span>Kéo di chuyển · Lăn phóng to · Nhấp đúp mở 3D</span>
       </div>
 
-      {/* Floating Bottom-Right Zoom Controls */}
-      <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md p-1.5 rounded-xl border border-slate-200/90 dark:border-slate-700/90 shadow-lg">
+      {/* Flat Monochrome Bottom-Left Selected Seat Action */}
+      {selectedSeatCode && (
+        <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-white/95 dark:bg-[#141417]/95 backdrop-blur-xs pl-3 pr-1.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs">
+          <span className="text-zinc-500 dark:text-zinc-400">
+            Đang chọn <strong className="font-mono text-zinc-950 dark:text-zinc-50">{selectedSeatCode}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => onFocus3DSeat?.(selectedSeatCode)}
+            className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-md bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-[11px] transition-[background-color,transform] duration-150 active:scale-[0.98] cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            Xem 3D
+          </button>
+        </div>
+      )}
+
+      {/* Flat Monochrome Bottom-Right Zoom Dock */}
+      <div className="absolute bottom-3 right-3 z-20 flex items-center gap-0.5 bg-white/95 dark:bg-[#141417]/95 backdrop-blur-xs p-1 rounded-lg border border-zinc-200 dark:border-zinc-800">
         <button
           type="button"
           onClick={() => zoomAt(0.84, null, null, true)}
           title="Thu nhỏ 2D"
-          className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer transition"
+          className="w-7 h-7 inline-flex items-center justify-center rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
         >
-          <ZoomOut className="w-4 h-4" />
+          <ZoomOut className="w-3.5 h-3.5" />
         </button>
-        <span className="px-1.5 text-[11px] font-extrabold text-slate-700 dark:text-slate-200 tabular-nums min-w-[44px] text-center">
-          {Math.round(transform.scale * 100)}%
+        <span
+          ref={zoomLabelRef}
+          className="px-1.5 text-[11px] font-mono font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums min-w-[42px] text-center"
+        >
+          85%
         </span>
         <button
           type="button"
           onClick={() => zoomAt(1.18, null, null, true)}
           title="Phóng to 2D"
-          className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer transition"
+          className="w-7 h-7 inline-flex items-center justify-center rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
         >
-          <ZoomIn className="w-4 h-4" />
+          <ZoomIn className="w-3.5 h-3.5" />
         </button>
-        <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+        <div className="w-px h-4 bg-zinc-200 dark:bg-zinc-800 mx-0.5" />
         <button
           type="button"
           onClick={() => fitToViewport(true)}
           title="Vừa khung hình"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer transition"
+          className="h-7 inline-flex items-center gap-1 px-2 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-[11px] font-medium cursor-pointer transition-colors"
         >
-          <Maximize2 className="w-3.5 h-3.5" />
+          <Maximize2 className="w-3 h-3" />
           Vừa khung
         </button>
       </div>
 
-      {/* Floating Bottom-Left Quick Jump to 3D for Selected Seat */}
-      {selectedSeatCode && (
-        <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-white/92 dark:bg-slate-900/92 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-200/90 dark:border-slate-700/90 shadow-lg text-xs">
-          <span className="text-slate-600 dark:text-slate-300 font-medium">
-            Đang chọn <strong className="text-ptit">{selectedSeatCode}</strong>
-          </span>
-          <button
-            type="button"
-            onClick={() => onFocus3DSeat?.(selectedSeatCode)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-ptit hover:bg-ptit-dark text-white font-bold text-[11px] transition cursor-pointer shadow-xs"
-          >
-            <Eye className="w-3.5 h-3.5" />
-            Xem 3D ghế {selectedSeatCode}
-          </button>
-        </div>
-      )}
-
-      {/* Crisp Glassmorphic Hover Tooltip (stays razor-sharp outside scaled canvas!) */}
-      {hoveredSeat && !isPanning && (
-        <div
-          className="pointer-events-none absolute z-30 px-3.5 py-2.5 rounded-xl bg-slate-950/92 backdrop-blur-md text-white text-xs shadow-2xl border border-white/15 w-[236px]"
-          style={{
-            left: Math.min(tooltipPos.x + 14, (viewportRef.current?.clientWidth || 640) - 248),
-            top: Math.max(12, tooltipPos.y - 86),
-          }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-extrabold text-sm">{hoveredSeat.code}</span>
-            <span
-              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                hoveredSeat.isMaintenance
-                  ? 'bg-slate-500/30 text-slate-200'
-                  : hoveredSeat.status === 'available'
-                  ? 'bg-emerald-500/25 text-emerald-300'
-                  : hoveredSeat.status === 'pending_payment'
-                  ? 'bg-amber-500/25 text-amber-300'
-                  : 'bg-rose-500/25 text-rose-300'
-              }`}
-            >
-              {hoveredSeat.isMaintenance ? 'Đang bảo trì' : getStatusLabel(hoveredSeat.status)}
-            </span>
-          </div>
-          <div className="text-[11px] text-slate-300 mt-0.5">{hoveredSeat.zoneName}</div>
-          <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10px] text-slate-300">
-            {hoveredSeat.hasPC && (
-              <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200">🖥️ Có PC</span>
-            )}
-            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200">⚡ Ổ điện</span>
-            {hoveredSeat.nearWindow && (
-              <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200">🪟 Cửa sổ</span>
-            )}
-            <span className="ml-auto font-bold text-emerald-300">
-              {formatVND(hoveredSeat.pricePerHour)}/h
-            </span>
-          </div>
-          <div className="mt-1.5 pt-1 border-t border-white/10 text-[10px] text-sky-300/90 font-semibold">
-            Nhấp đúp để vào góc nhìn 3D ngay
-          </div>
-        </div>
-      )}
+      {/* Direct-DOM Positioned Flat Hover Tooltip */}
+      <div
+        ref={tooltipRef}
+        className={`pointer-events-none absolute top-0 left-0 z-30 px-3 py-2 rounded-lg bg-zinc-950 text-zinc-100 text-xs border border-zinc-800 shadow-lg w-[232px] transition-opacity duration-100 ${
+          hoveredSeat && !isPanning ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{ transform: 'translate3d(-999px, -999px, 0)' }}
+      >
+        {hoveredSeat && (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono font-bold text-sm">{hoveredSeat.code}</span>
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-zinc-300">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    hoveredSeat.isMaintenance
+                      ? 'bg-zinc-400'
+                      : hoveredSeat.status === 'available'
+                      ? 'bg-emerald-500'
+                      : hoveredSeat.status === 'pending_payment'
+                      ? 'bg-amber-500'
+                      : 'bg-ptit'
+                  }`}
+                />
+                {hoveredSeat.isMaintenance ? 'Bảo trì' : getStatusLabel(hoveredSeat.status)}
+              </span>
+            </div>
+            <div className="text-[11px] text-zinc-400 mt-0.5">{hoveredSeat.zoneName}</div>
+            <div className="flex items-center justify-between gap-2 mt-1.5 pt-1.5 border-t border-zinc-800 text-[10.5px] text-zinc-300 tabular-nums">
+              <span>
+                {[
+                  hoveredSeat.hasPC ? 'PC' : null,
+                  'Ổ điện',
+                  hoveredSeat.nearWindow ? 'Cửa sổ' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+              <span className="font-semibold text-white">
+                {formatVND(hoveredSeat.pricePerHour)}/h
+              </span>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
