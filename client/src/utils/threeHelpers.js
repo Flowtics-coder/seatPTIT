@@ -1825,10 +1825,20 @@ export function buildOpenableLocker({
   lockCyl.position.set(-0.018, 1.18, doorW - 0.065);
   lockCyl.userData = lockerUserData;
 
-  doorPivot.add(doorMesh, plate, handle, lockCyl);
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.7,
+    roughness: 0.3,
+  });
+  const ledMesh = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 8), ledMat);
+  ledMesh.position.set(-0.02, 1.24, doorW - 0.065);
+  ledMesh.userData = lockerUserData;
+
+  doorPivot.add(doorMesh, plate, handle, lockCyl, ledMesh);
   group.add(doorPivot);
 
-  return { group, doorPivot, isOpen: false, angle: 0, targetAngle: 0, number: numStr };
+  return { group, doorPivot, ledMat, isOpen: false, angle: 0, targetAngle: 0, number: numStr };
 }
 
 // ---------------- ARCHITECTURAL BOOKSHELVES (MERGED VERTEX-COLORED BOOKS = 1 DRAW CALL/SHELF) ----------------

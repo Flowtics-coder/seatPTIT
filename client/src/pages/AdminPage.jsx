@@ -16,6 +16,9 @@ import {
   Unlock,
   CheckCircle2,
   UserCog,
+  AlertTriangle,
+  Activity,
+  Flame,
 } from 'lucide-react';
 import { adminApi, seatApi } from '../api/seatptit.api.js';
 import { getSocket } from '../api/socket.js';
@@ -55,9 +58,15 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState('');
 
-  // Tab 1: Overview & Hourly stats
+  // Tab 1: Overview & Hourly stats + Config
   const [overview, setOverview] = useState(null);
   const [chartRange, setChartRange] = useState('today'); // 'today' | 'total'
+  const [configDraft, setConfigDraft] = useState({
+    mode: 'normal',
+    holdDurationMinutes: 5,
+    awayMaxMinutes: 20,
+    defaultSessionHours: 2,
+  });
 
   // Tab 2: Seats & Pricing
   const [seats, setSeats] = useState([]);
@@ -88,6 +97,15 @@ export default function AdminPage() {
 
         const ovData = ovRes.data;
         setOverview(ovData);
+
+        if (ovData?.libraryConfig) {
+          setConfigDraft({
+            mode: ovData.libraryConfig.mode || 'normal',
+            holdDurationMinutes: ovData.libraryConfig.holdDurationMinutes ?? 5,
+            awayMaxMinutes: ovData.libraryConfig.awayMaxMinutes ?? 20,
+            defaultSessionHours: ovData.libraryConfig.defaultSessionHours ?? 2,
+          });
+        }
 
         if (ovData?.zones) {
           setZonePriceInputs((prev) => {
@@ -236,6 +254,33 @@ export default function AdminPage() {
       );
     } catch (err) {
       showToast(err.message || 'Không thể đổi vai trò người dùng', 'danger');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleApplyModePreset = async (mode) => {
+    setBusyKey(`cfg:${mode}`);
+    try {
+      const res = await adminApi.updateConfig({ mode, applyModePreset: true });
+      showToast(res.data.message || 'Đã chuyển chế độ vận hành', 'success');
+      await loadAll({ silent: true });
+    } catch (err) {
+      showToast(err.message || 'Không thể cập nhật cấu hình', 'danger');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleSaveCustomConfig = async (e) => {
+    e.preventDefault();
+    setBusyKey('cfg:save');
+    try {
+      const res = await adminApi.updateConfig(configDraft);
+      showToast(res.data.message || 'Đã lưu cấu hình thư viện', 'success');
+      await loadAll({ silent: true });
+    } catch (err) {
+      showToast(err.message || 'Không thể lưu cấu hình', 'danger');
     } finally {
       setBusyKey('');
     }
@@ -563,6 +608,240 @@ export default function AdminPage() {
                     </span>
                   </span>
                 </div>
+              </div>
+            </div>
+
+            {/* Phân tích Hành vi (No-show / Overstay / Hiệu suất thấp) & Chế độ Mùa thi vs Ngày thường */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Left 7 cols: Behavior Analytics */}
+              <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <Activity className="w-4 h-4 text-ptit" />
+                      Phân tích hành vi &ldquo;Ngồi lâu – Hiệu suất thấp&rdquo;
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Theo dõi tỷ lệ No-show (đặt không đến), Overstay (ngồi quá giờ) và quá hạn Tạm nghỉ 20p
+                    </p>
+                  </div>
+                </div>
+
+                {(() => {
+                  const bm = overview?.behaviorMetrics || {
+                    noShowCount: 0,
+                    noShowRate: 0,
+                    overstayCount: 0,
+                    overstayRate: 0,
+                    awayTimeoutCount: 0,
+                    lowEfficiencyCount: 0,
+                    avgSessionMinutes: 0,
+                    reportCount: 0,
+                    pendingReportCount: 0,
+                    scheduledCount: 0,
+                    waitlistCount: 0,
+                  };
+                  return (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60">
+                          <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                            Tỷ lệ No-show
+                          </div>
+                          <div className="text-xl font-black text-amber-700 dark:text-amber-400">
+                            {bm.noShowRate}%
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 mt-0.5">
+                            {bm.noShowCount} lượt quá hạn/bỏ lịch
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60">
+                          <div className="text-[11px] font-semibold text-rose-800 dark:text-rose-300">
+                            Tỷ lệ Overstay
+                          </div>
+                          <div className="text-xl font-black text-ptit dark:text-rose-400">
+                            {bm.overstayRate}%
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 mt-0.5">
+                            {bm.overstayCount} phiên quá giờ dự kiến
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800/60">
+                          <div className="text-[11px] font-semibold text-orange-800 dark:text-orange-300">
+                            Quá hạn Tạm nghỉ
+                          </div>
+                          <div className="text-xl font-black text-orange-600 dark:text-orange-400">
+                            {bm.awayTimeoutCount}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 mt-0.5">
+                            Hiệu suất thấp (&gt;3h): {bm.lowEfficiencyCount}
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                          <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                            TB mỗi phiên / Báo cáo
+                          </div>
+                          <div className="text-xl font-black text-slate-900 dark:text-white">
+                            {bm.avgSessionMinutes}p
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 mt-0.5">
+                            {bm.reportCount} báo cáo ({bm.pendingReportCount} chờ)
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Visual comparison bars */}
+                      <div className="space-y-2.5 pt-1">
+                        <div>
+                          <div className="flex justify-between text-xs font-semibold mb-1">
+                            <span className="text-slate-700 dark:text-slate-300">
+                              No-show (Giữ chỗ / Đặt lịch nhưng không đến)
+                            </span>
+                            <span className="font-mono text-amber-600">{bm.noShowRate}%</span>
+                          </div>
+                          <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full bg-amber-500 rounded-full transition-all"
+                              style={{ width: `${Math.min(100, Math.max(2, bm.noShowRate))}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex justify-between text-xs font-semibold mb-1">
+                            <span className="text-slate-700 dark:text-slate-300">
+                              Overstay (Ngồi quá giờ dự kiến / Bỏ ghế quá 20p)
+                            </span>
+                            <span className="font-mono text-ptit">{bm.overstayRate}%</span>
+                          </div>
+                          <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full bg-ptit rounded-full transition-all"
+                              style={{ width: `${Math.min(100, Math.max(2, bm.overstayRate))}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
+                        <span>
+                          Tủ đồ đang thuê: <strong className="text-slate-800 dark:text-slate-200">{kpis.occupiedLockers || 0}/16</strong>
+                        </span>
+                        <span>
+                          Đang trong hàng chờ: <strong className="text-slate-800 dark:text-slate-200">{bm.waitlistCount}</strong>
+                        </span>
+                        <span>
+                          Lịch đặt trước: <strong className="text-slate-800 dark:text-slate-200">{bm.scheduledCount}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Right 5 cols: Exam Mode vs Normal Mode Config */}
+              <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Flame className="w-4 h-4 text-amber-500" />
+                    Chế độ vận hành linh hoạt
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Điều chỉnh nhanh thời gian giữ chỗ &amp; tạm nghỉ theo mùa thi hoặc ngày thường
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={busyKey === 'cfg:normal'}
+                    onClick={() => handleApplyModePreset('normal')}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      configDraft.mode === 'normal'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-500 text-emerald-900 dark:text-emerald-200'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">Ngày thường</div>
+                    <div className="text-[11px] opacity-80 mt-0.5">Giữ chỗ 5p • Nghỉ 20p</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyKey === 'cfg:exam'}
+                    onClick={() => handleApplyModePreset('exam')}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      configDraft.mode === 'exam'
+                        ? 'bg-rose-50 dark:bg-rose-950/40 border-ptit text-ptit dark:text-rose-200'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">Mùa thi Cao điểm</div>
+                    <div className="text-[11px] opacity-80 mt-0.5">Giữ chỗ 3p • Nghỉ 15p</div>
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveCustomConfig} className="space-y-3 text-xs pt-1">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                        Giữ chỗ (phút)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={configDraft.holdDurationMinutes}
+                        onChange={(e) =>
+                          setConfigDraft((c) => ({ ...c, holdDurationMinutes: Number(e.target.value) }))
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                        Tạm nghỉ (phút)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={60}
+                        value={configDraft.awayMaxMinutes}
+                        onChange={(e) =>
+                          setConfigDraft((c) => ({ ...c, awayMaxMinutes: Number(e.target.value) }))
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10.5px] font-semibold text-slate-500 mb-1">
+                        Phiên mặc định (h)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={8}
+                        value={configDraft.defaultSessionHours}
+                        onChange={(e) =>
+                          setConfigDraft((c) => ({ ...c, defaultSessionHours: Number(e.target.value) }))
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busyKey === 'cfg:save'}
+                    className="w-full h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {busyKey === 'cfg:save' ? 'Đang lưu...' : 'Lưu thông số tùy chỉnh'}
+                  </button>
+                </form>
               </div>
             </div>
           </div>

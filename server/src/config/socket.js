@@ -8,7 +8,7 @@ export function initSocket(httpServer) {
   io = new Server(httpServer, {
     cors: {
       origin: env.CLIENT_ORIGIN,
-      methods: ['GET', 'POST'],
+      methods: ['GET', 'POST', 'PATCH'],
     },
   });
 
@@ -29,6 +29,38 @@ export function getIO() {
 export function emitSeatsUpdated(payload = {}) {
   if (!io) return;
   io.emit('seats:updated', {
+    ...payload,
+    timestamp: new Date().toISOString(),
+  });
+}
+
+export function emitLockersUpdated(payload = {}) {
+  if (!io) return;
+  io.emit('lockers:updated', {
+    ...payload,
+    timestamp: new Date().toISOString(),
+  });
+}
+
+export function emitReportCreated(report) {
+  if (!io) return;
+  io.emit('report:created', {
+    report,
+    timestamp: new Date().toISOString(),
+  });
+}
+
+export function emitReportUpdated(report) {
+  if (!io) return;
+  io.emit('report:updated', {
+    report,
+    timestamp: new Date().toISOString(),
+  });
+}
+
+export function emitWaitlistAvailable(payload = {}) {
+  if (!io) return;
+  io.emit('waitlist:available', {
     ...payload,
     timestamp: new Date().toISOString(),
   });

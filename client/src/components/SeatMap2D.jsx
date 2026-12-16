@@ -221,6 +221,8 @@ export default function SeatMap2D({
       ? 'bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-600 text-white border-emerald-700/70 dark:border-emerald-600/80'
       : seat.status === 'pending_payment'
       ? 'bg-amber-500 hover:bg-amber-600 text-zinc-950 border-amber-600/80'
+      : seat.status === 'away'
+      ? 'bg-orange-500 hover:bg-orange-600 text-white border-orange-600/80'
       : 'bg-ptit hover:bg-ptit-dark text-white border-ptit-dark/80';
 
     const backTrimPos =
@@ -264,6 +266,12 @@ export default function SeatMap2D({
           aria-hidden="true"
         />
         <span className="relative z-10">{seat.code}</span>
+        {seat.studyBuddyEnabled && (
+          <span
+            title={`Ngồi ghép: ${seat.studyBuddyCourse || 'Tìm bạn học cùng'}`}
+            className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-[#111113]"
+          />
+        )}
         {seat.isMine && (
           <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-ptit ring-2 ring-white dark:ring-[#111113]" />
         )}
@@ -688,6 +696,8 @@ export default function SeatMap2D({
                       ? 'bg-emerald-500'
                       : hoveredSeat.status === 'pending_payment'
                       ? 'bg-amber-500'
+                      : hoveredSeat.status === 'away'
+                      ? 'bg-orange-500'
                       : 'bg-ptit'
                   }`}
                 />
@@ -695,6 +705,16 @@ export default function SeatMap2D({
               </span>
             </div>
             <div className="text-[11px] text-zinc-400 mt-0.5">{hoveredSeat.zoneName}</div>
+            {hoveredSeat.studyBuddyEnabled && (
+              <div className="mt-1 px-1.5 py-0.5 rounded bg-indigo-950/80 border border-indigo-700/60 text-[10px] text-indigo-200">
+                Ngồi ghép: {hoveredSeat.studyBuddyCourse || 'Tìm bạn học cùng'}
+              </div>
+            )}
+            {hoveredSeat.upcomingReservations?.length > 0 && (
+              <div className="mt-1 text-[10px] text-sky-300">
+                Có {hoveredSeat.upcomingReservations.length} lịch đặt trước hôm nay
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2 mt-1.5 pt-1.5 border-t border-zinc-800 text-[10.5px] text-zinc-300 tabular-nums">
               <span>
                 {[
