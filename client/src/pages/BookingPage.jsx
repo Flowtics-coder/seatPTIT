@@ -645,15 +645,14 @@ export default function BookingPage() {
                 onSeatNotify={(msg, type) => showToast(msg, type || 'info', 3500)}
               />
             ) : (
-              <div className={`h-full overflow-auto ${isFullscreen ? 'p-4 bg-slate-100 dark:bg-slate-950 flex items-center justify-center' : ''}`}>
-                <SeatMap2D
-                  seats={seats}
-                  selectedSeatCode={selectedSeatCode}
-                  matchedSeatCodes={matchedSeatCodes}
-                  onSelectSeat={handleSelectSeat}
-                  onFocus3DSeat={handleFocusSeat3D}
-                />
-              </div>
+              <SeatMap2D
+                seats={seats}
+                selectedSeatCode={selectedSeatCode}
+                matchedSeatCodes={matchedSeatCodes}
+                isFullscreen={isFullscreen}
+                onSelectSeat={handleSelectSeat}
+                onFocus3DSeat={handleFocusSeat3D}
+              />
             )}
           </div>
         </div>
