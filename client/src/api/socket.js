@@ -2,6 +2,10 @@
 import { io } from 'socket.io-client';
 
 function resolveSocketUrl() {
+  const socketUrl = import.meta.env.VITE_SOCKET_URL;
+  if (socketUrl && socketUrl.trim()) {
+    return socketUrl.trim().replace(/\/+$/, '');
+  }
   const apiUrl = import.meta.env.VITE_API_URL;
   if (apiUrl && /^https?:\/\//i.test(apiUrl)) {
     return apiUrl.replace(/\/api\/?$/, '');
