@@ -1,25 +1,48 @@
 // server/src/controllers/seat.controller.js
 import { Seat } from '../models/Seat.js';
+import { Reservation } from '../models/Reservation.js';
 import { ROOM_DIMENSIONS, ZONES_META, LANDMARKS } from '../data/seatLayout.js';
 import { HttpError } from '../utils/HttpError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { expireOverdueBookings } from '../services/booking.service.js';
+import { expireOverdueBookings, getLibraryConfig } from '../services/booking.service.js';
 
 export const listSeats = asyncHandler(async (req, res) => {
   const now = new Date();
   await expireOverdueBookings(now);
 
-  const seatDocs = await Seat.find({})
-    .sort({ zone: 1, row: 1, col: 1, code: 1 })
-    .lean();
+  const [seatDocs, upcomingResDocs, cfg] = await Promise.all([
+    Seat.find({}).sort({ zone: 1, row: 1, col: 1, code: 1 }).lean(),
+    Reservation.find({
+      status: 'confirmed',
+      endAt: { $gt: now },
+    })
+      .sort({ startAt: 1 })
+      .lean(),
+    getLibraryConfig(),
+  ]);
 
   const userIdStr = String(req.user.id);
+
+  // Gom lịch đặt trước theo seatCode
+  const resBySeat = new Map();
+  for (const r of upcomingResDocs) {
+    if (!resBySeat.has(r.seatCode)) resBySeat.set(r.seatCode, []);
+    resBySeat.get(r.seatCode).push({
+      id: String(r._id),
+      startTime: r.startTime,
+      endTime: r.endTime,
+      startAt: r.startAt,
+      endAt: r.endAt,
+      isMine: String(r.userId) === userIdStr,
+    });
+  }
 
   const stats = {
     total: seatDocs.length,
     available: 0,
     pending_payment: 0,
     occupied: 0,
+    away: 0,
     maintenance: 0,
     byZone: {},
   };
@@ -30,6 +53,7 @@ export const listSeats = asyncHandler(async (req, res) => {
       available: 0,
       pending_payment: 0,
       occupied: 0,
+      away: 0,
       maintenance: 0,
     };
   });
@@ -46,7 +70,7 @@ export const listSeats = asyncHandler(async (req, res) => {
       if (isMaint) {
         stats.byZone[s.zone].maintenance += 1;
       } else {
-        stats.byZone[s.zone][s.status] += 1;
+        stats.byZone[s.zone][s.status] = (stats.byZone[s.zone][s.status] || 0) + 1;
       }
     }
 
@@ -54,6 +78,10 @@ export const listSeats = asyncHandler(async (req, res) => {
     const holdRemainingSeconds =
       s.status === 'pending_payment' && s.holdExpiresAt
         ? Math.max(0, Math.ceil((new Date(s.holdExpiresAt).getTime() - now.getTime()) / 1000))
+        : 0;
+    const awayRemainingSeconds =
+      s.status === 'away' && s.awayExpiresAt
+        ? Math.max(0, Math.ceil((new Date(s.awayExpiresAt).getTime() - now.getTime()) / 1000))
         : 0;
 
     return {
@@ -76,6 +104,14 @@ export const listSeats = asyncHandler(async (req, res) => {
       holdExpiresAt: s.holdExpiresAt,
       holdRemainingSeconds,
       paidAt: s.paidAt,
+      plannedEndAt: s.plannedEndAt || null,
+      awayStartedAt: s.awayStartedAt || null,
+      awayExpiresAt: s.awayExpiresAt || null,
+      awayRemainingSeconds,
+      studyBuddyEnabled: Boolean(s.studyBuddyEnabled),
+      studyBuddyCourse: s.studyBuddyCourse || '',
+      studyBuddyUserName: s.studyBuddyUserName || '',
+      upcomingReservations: resBySeat.get(s.code) || [],
     };
   });
 
@@ -86,6 +122,12 @@ export const listSeats = asyncHandler(async (req, res) => {
       zones: ZONES_META,
       landmarks: LANDMARKS,
       room: ROOM_DIMENSIONS,
+      config: {
+        mode: cfg.mode,
+        holdDurationMinutes: cfg.holdDurationMinutes,
+        awayMaxMinutes: cfg.awayMaxMinutes,
+        defaultSessionHours: cfg.defaultSessionHours,
+      },
       serverTime: now.toISOString(),
     },
   });
@@ -101,11 +143,20 @@ export const getSeatByCode = asyncHandler(async (req, res) => {
     throw new HttpError(404, 'SEAT_NOT_FOUND', `Không tìm thấy ghế ${code}`);
   }
 
+  const upcomingReservations = await Reservation.find({
+    seatCode: code,
+    status: 'confirmed',
+    endAt: { $gt: now },
+  })
+    .sort({ startAt: 1 })
+    .lean();
+
   res.json({
     data: {
       id: String(seat._id),
       ...seat,
       isMine: Boolean(seat.occupiedByUserId && String(seat.occupiedByUserId) === String(req.user.id)),
+      upcomingReservations,
       serverTime: now.toISOString(),
     },
   });

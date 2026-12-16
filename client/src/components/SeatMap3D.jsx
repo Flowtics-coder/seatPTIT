@@ -74,6 +74,7 @@ const STATUS_COLORS = {
   available: 0x1e8e4e, // Xanh lá trầm (Còn trống)
   pending_payment: 0xd97706, // Vàng hổ phách (Đang đợi thanh toán)
   occupied: 0xc81e2b, // Đỏ PTIT (Đã đặt)
+  away: 0xf97316, // Cam (Tạm nghỉ tối đa 20p)
 };
 
 // Đồng bộ chính xác với server/src/data/seatLayout.js (phòng 40m x 28m, 148 ghế)
@@ -107,6 +108,7 @@ function dampFactor(lambda, dt) {
 
 export default function SeatMap3D({
   seats = [],
+  lockers = [],
   selectedSeatCode,
   matchedSeatCodes,
   theme = 'light',
@@ -128,6 +130,7 @@ export default function SeatMap3D({
   const [crosshairPrompt, setCrosshairPrompt] = useState('');
 
   const seatsRef = useRef(seats);
+  const lockersRef = useRef(lockers);
   const onSelectRef = useRef(onSelectSeat);
   const onModeChangeRef = useRef(onCameraModeChange);
   const onNotifyRef = useRef(onSeatNotify);
@@ -138,6 +141,7 @@ export default function SeatMap3D({
   const hoveredSeatCodeRef = useRef(null);
 
   seatsRef.current = seats;
+  lockersRef.current = lockers;
   onSelectRef.current = onSelectSeat;
   onModeChangeRef.current = onCameraModeChange;
   onNotifyRef.current = onSeatNotify;
@@ -2450,7 +2454,13 @@ export default function SeatMap3D({
           } else if (hit.type === 'locker') {
             hoveredSeatCodeRef.current = null;
             const lk = t.lockers[hit.lockerIndex];
-            setHoveredInfo({ type: 'locker', number: hit.number, isOpen: Boolean(lk?.isOpen) });
+            const lockerData = lockersRef.current.find((item) => item.number === Number(hit.number));
+            setHoveredInfo({
+              type: 'locker',
+              number: hit.number,
+              isOpen: Boolean(lk?.isOpen),
+              lockerData: lockerData || null,
+            });
             setTooltipPos({ x: hit.ndc.localX, y: hit.ndc.localY });
             renderer.domElement.style.cursor = 'pointer';
           } else if (hit.type === 'staff') {
@@ -2971,8 +2981,8 @@ export default function SeatMap3D({
       entry.ringMat.color.setHex(seat.isMine ? 0xc8102e : 0x0ea5e9);
       entry.mineBeacon.visible = Boolean(seat.isMine);
 
-      // Lived-in realistic laptop/notebook/coffee mug on occupied non-PC desks!
-      if (!seat.hasPC && seat.status === 'occupied' && !seat.isMaintenance) {
+      // Lived-in realistic laptop/notebook/coffee mug on occupied/away non-PC desks!
+      if (!seat.hasPC && (seat.status === 'occupied' || seat.status === 'away') && !seat.isMaintenance) {
         if (!t.studyProps.has(seat.code) && t.studyProps.size < 18) {
           const rotY = seat.position.rotationY || 0;
           const forwardOffset = seat.zone === 'CUA_SO' ? 0.78 : seat.zone === 'PC_12' ? 0.56 : 0.52;
@@ -3061,6 +3071,23 @@ export default function SeatMap3D({
     t.seatColliders = nextSeatColliders;
     t.allColliders = t.staticColliders.concat(nextSeatColliders);
   }, [seats, selectedSeatCode, matchedSeatCodes, sceneReadySeq]);
+
+  // Sync 16 lockers LED status (Trống = xanh lá, Đang dùng = đỏ, Của bạn = xanh dương)
+  useEffect(() => {
+    const t = threeRef.current;
+    if (!t.lockers || t.lockers.length === 0) return;
+    t.lockers.forEach((lk, idx) => {
+      if (!lk.ledMat) return;
+      const data = lockers.find((item) => item.number === idx + 1);
+      const hex = !data || data.status === 'available'
+        ? 0x10b981
+        : data.isMine
+        ? 0x0ea5e9
+        : 0xc8102e;
+      lk.ledMat.color.setHex(hex);
+      lk.ledMat.emissive.setHex(hex);
+    });
+  }, [lockers, sceneReadySeq]);
 
   const currentPovSeat = seats.find((s) => s.code === (seatedCode || selectedSeatCode));
 
@@ -3219,6 +3246,8 @@ export default function SeatMap3D({
                         ? 'bg-emerald-500'
                         : hoveredInfo.seat.status === 'pending_payment'
                         ? 'bg-amber-500'
+                        : hoveredInfo.seat.status === 'away'
+                        ? 'bg-orange-500'
                         : 'bg-ptit'
                     }`}
                   />
@@ -3226,6 +3255,11 @@ export default function SeatMap3D({
                 </span>
               </div>
               <div className="text-[11px] text-zinc-400 mt-0.5">{hoveredInfo.seat.zoneName}</div>
+              {hoveredInfo.seat.studyBuddyEnabled && (
+                <div className="mt-1 px-1.5 py-0.5 rounded bg-indigo-950/80 border border-indigo-700/60 text-[10px] text-indigo-200">
+                  Ngồi ghép: {hoveredInfo.seat.studyBuddyCourse || 'Tìm bạn học cùng'}
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2 mt-1.5 pt-1.5 border-t border-zinc-800 text-[10.5px] text-zinc-300 tabular-nums">
                 <span>
                   {[
@@ -3245,7 +3279,26 @@ export default function SeatMap3D({
             <div className="flex items-center gap-2">
               <DoorOpen className="w-4 h-4 text-zinc-300 shrink-0" />
               <div>
-                <div className="font-semibold">Tủ đồ #{hoveredInfo.number}</div>
+                <div className="font-semibold flex items-center gap-1.5">
+                  <span>Tủ đồ #{hoveredInfo.number}</span>
+                  {hoveredInfo.lockerData && (
+                    <span
+                      className={`text-[9.5px] px-1.5 py-0.5 rounded font-semibold ${
+                        hoveredInfo.lockerData.isMine
+                          ? 'bg-sky-500/20 text-sky-300'
+                          : hoveredInfo.lockerData.status === 'occupied'
+                          ? 'bg-rose-500/20 text-rose-300'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                      }`}
+                    >
+                      {hoveredInfo.lockerData.isMine
+                        ? `Của bạn${hoveredInfo.lockerData.pinCode ? ` • PIN ${hoveredInfo.lockerData.pinCode}` : ''}`
+                        : hoveredInfo.lockerData.status === 'occupied'
+                        ? `Đang dùng (${hoveredInfo.lockerData.seatCode})`
+                        : 'Trống'}
+                    </span>
+                  )}
+                </div>
                 <div className="text-[11px] text-zinc-400">
                   Nhấn để {hoveredInfo.isOpen ? 'đóng cửa tủ' : 'mở cửa tủ'}
                 </div>

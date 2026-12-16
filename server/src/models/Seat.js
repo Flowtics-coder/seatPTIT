@@ -31,10 +31,10 @@ const seatSchema = new mongoose.Schema(
       z: { type: Number, required: true },
       rotationY: { type: Number, default: 0 },
     },
-    // available (xanh lá) | pending_payment (vàng) | occupied (đỏ)
+    // available (xanh lá) | pending_payment (vàng) | occupied (đỏ) | away (cam/tím tạm rời chỗ)
     status: {
       type: String,
-      enum: ['available', 'pending_payment', 'occupied'],
+      enum: ['available', 'pending_payment', 'occupied', 'away'],
       default: 'available',
       index: true,
     },
@@ -50,6 +50,12 @@ const seatSchema = new mongoose.Schema(
     },
     holdExpiresAt: { type: Date, default: null },
     paidAt: { type: Date, default: null },
+    plannedEndAt: { type: Date, default: null },
+    awayStartedAt: { type: Date, default: null },
+    awayExpiresAt: { type: Date, default: null },
+    studyBuddyEnabled: { type: Boolean, default: false },
+    studyBuddyCourse: { type: String, default: '' },
+    studyBuddyUserName: { type: String, default: '' },
     isDemoLocked: { type: Boolean, default: false },
     isMaintenance: { type: Boolean, default: false, index: true },
   },

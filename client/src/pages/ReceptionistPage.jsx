@@ -10,6 +10,10 @@ import {
   RotateCcw,
   Users,
   Timer,
+  AlertTriangle,
+  Lock,
+  Unlock,
+  Coffee,
 } from 'lucide-react';
 import { receptionistApi } from '../api/seatptit.api.js';
 import { getSocket } from '../api/socket.js';
@@ -30,13 +34,24 @@ export default function ReceptionistPage() {
     pendingBookings: [],
     recentCompleted: [],
     flaggedUsers: [],
-    summary: { activeCount: 0, pendingCount: 0, completedTodayCount: 0, bannedCount: 0 },
+    reports: [],
+    lockers: [],
+    reservations: [],
+    summary: {
+      activeCount: 0,
+      pendingCount: 0,
+      completedTodayCount: 0,
+      bannedCount: 0,
+      pendingReportsCount: 0,
+      occupiedLockersCount: 0,
+    },
   });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [quickCode, setQuickCode] = useState('');
-  const [activeTab, setActiveTab] = useState('active'); // 'active' | 'pending' | 'completed' | 'penalties'
+  const [activeTab, setActiveTab] = useState('active'); // 'active' | 'pending' | 'reports' | 'lockers' | 'completed' | 'penalties'
   const [processingId, setProcessingId] = useState('');
+  const [liveReportAlert, setLiveReportAlert] = useState(null);
 
   const clockOffsetRef = useRef(0);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -67,13 +82,46 @@ export default function ReceptionistPage() {
     const handleSeatsUpdated = () => {
       loadDashboard({ silent: true });
     };
+    const handleReportCreated = (payload) => {
+      const r = payload?.report;
+      if (r) {
+        setLiveReportAlert(r);
+        showToast(
+          `BÁO CÁO MỚI: Ghế ${r.seatCode} — ${r.reporterName} (${r.reporterStudentId}): "${r.description}"`,
+          'danger',
+          8000
+        );
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(880, ctx.currentTime);
+          gain.gain.setValueAtTime(0.12, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.35);
+        } catch {
+          // Audio blocked before user interaction
+        }
+      }
+      loadDashboard({ silent: true });
+    };
     socket.on('seats:updated', handleSeatsUpdated);
+    socket.on('lockers:updated', handleSeatsUpdated);
+    socket.on('report:updated', handleSeatsUpdated);
+    socket.on('report:created', handleReportCreated);
     socket.on('connect', handleSeatsUpdated);
     return () => {
       socket.off('seats:updated', handleSeatsUpdated);
+      socket.off('lockers:updated', handleSeatsUpdated);
+      socket.off('report:updated', handleSeatsUpdated);
+      socket.off('report:created', handleReportCreated);
       socket.off('connect', handleSeatsUpdated);
     };
-  }, [loadDashboard]);
+  }, [loadDashboard, showToast]);
 
   useEffect(() => {
     const tick = setInterval(() => setNowTick(Date.now()), 1000);
@@ -125,11 +173,77 @@ export default function ReceptionistPage() {
     }
   };
 
+  const handleResolveReport = async (report, status, forceReleaseSeat = false) => {
+    setProcessingId(`rep:${report.id}`);
+    try {
+      const res = await receptionistApi.resolveReport(report.id, {
+        status,
+        forceReleaseSeat,
+      });
+      showToast(res.data.message || 'Đã xử lý báo cáo', 'success');
+      if (liveReportAlert?.id === report.id) setLiveReportAlert(null);
+      await loadDashboard({ silent: true });
+    } catch (err) {
+      showToast(err.message || 'Không thể xử lý báo cáo', 'danger');
+    } finally {
+      setProcessingId('');
+    }
+  };
+
+  const handleReleaseLocker = async (locker) => {
+    setProcessingId(`lk:${locker.code}`);
+    try {
+      const res = await receptionistApi.releaseLocker(locker.code);
+      showToast(res.data.message || `Đã thu hồi tủ ${locker.code}`, 'success');
+      await loadDashboard({ silent: true });
+    } catch (err) {
+      showToast(err.message || 'Không thể thu hồi tủ đồ', 'danger');
+    } finally {
+      setProcessingId('');
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950">
       <Navbar />
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-5 space-y-5">
+        {/* Live Alert Banner khi có báo cáo chiếm chỗ mới */}
+        {liveReportAlert && (
+          <div className="p-4 rounded-2xl bg-rose-600 text-white shadow-lg flex flex-wrap items-center justify-between gap-3 animate-pulse">
+            <div className="flex items-center gap-3">
+              <AlertTriangle className="w-6 h-6 shrink-0" />
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-wider">
+                  Ting! Báo cáo chiếm chỗ trái phép tại ghế {liveReportAlert.seatCode}
+                </div>
+                <div className="text-xs text-rose-100 mt-0.5">
+                  {liveReportAlert.reporterName} ({liveReportAlert.reporterStudentId}): &ldquo;{liveReportAlert.description}&rdquo;
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('reports');
+                  setLiveReportAlert(null);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white text-rose-700 font-extrabold text-xs cursor-pointer"
+              >
+                Xem &amp; Xử lý ngay
+              </button>
+              <button
+                type="button"
+                onClick={() => setLiveReportAlert(null)}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Ẩn
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Header & Quick Checkout Box */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm flex flex-col justify-between gap-4">
@@ -226,6 +340,17 @@ export default function ReceptionistPage() {
               {[
                 { key: 'active', label: `Đang ngồi (${data.activeBookings.length})`, icon: Timer },
                 { key: 'pending', label: `Chờ thanh toán (${data.pendingBookings.length})`, icon: Clock },
+                {
+                  key: 'reports',
+                  label: `Báo cáo chiếm chỗ (${data.summary?.pendingReportsCount || 0})`,
+                  icon: AlertTriangle,
+                  highlight: (data.summary?.pendingReportsCount || 0) > 0,
+                },
+                {
+                  key: 'lockers',
+                  label: `Tủ đồ (${data.summary?.occupiedLockersCount || 0}/16)`,
+                  icon: Lock,
+                },
                 { key: 'completed', label: `Lịch sử Checkout (${data.recentCompleted.length})`, icon: CheckCircle2 },
                 { key: 'penalties', label: `Vi phạm / Bị cấm (${data.flaggedUsers.length})`, icon: ShieldAlert },
               ].map((tab) => {
@@ -238,6 +363,8 @@ export default function ReceptionistPage() {
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
                       activeTab === tab.key
                         ? 'bg-ptit text-white shadow-sm'
+                        : tab.highlight
+                        ? 'bg-rose-100 text-ptit border border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
@@ -295,9 +422,28 @@ export default function ReceptionistPage() {
                       return (
                         <tr key={b.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                           <td className="py-3 pr-3">
-                            <span className="inline-flex px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-extrabold">
-                              {b.seatCode}
-                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="inline-flex px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-extrabold">
+                                {b.seatCode}
+                              </span>
+                              {b.isAway && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 text-[10px] font-bold">
+                                  <Coffee className="w-3 h-3" />
+                                  Tạm nghỉ {formatMMSS(b.awayRemainingSeconds)}
+                                </span>
+                              )}
+                              {b.lockerCode && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                                  <Lock className="w-2.5 h-2.5" />
+                                  {b.lockerCode}
+                                </span>
+                              )}
+                              {b.isOverstay && (
+                                <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                                  Overstay
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[11px] text-slate-500 mt-0.5">{b.seatZoneName}</div>
                           </td>
                           <td className="py-3 px-3">
@@ -373,6 +519,156 @@ export default function ReceptionistPage() {
                   </tbody>
                 </table>
               )
+            ) : activeTab === 'reports' ? (
+              (data.reports || []).length === 0 ? (
+                <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
+                  Chưa có báo cáo chiếm chỗ trái phép nào.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {(data.reports || []).map((rep) => (
+                    <div
+                      key={rep.id}
+                      className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                        rep.status === 'pending'
+                          ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-200 dark:border-rose-800/70'
+                          : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="space-y-1.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-lg bg-ptit text-white font-mono font-extrabold text-xs">
+                            Ghế {rep.seatCode}
+                          </span>
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">
+                            {rep.reporterName} ({rep.reporterStudentId})
+                          </span>
+                          <span className="text-[11px] text-slate-500">{rep.createdAtVn}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              rep.status === 'pending'
+                                ? 'bg-amber-100 text-amber-800'
+                                : rep.status === 'resolved'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {rep.status === 'pending'
+                              ? 'Chờ xử lý'
+                              : rep.status === 'resolved'
+                              ? 'Đã xử lý'
+                              : 'Đã bỏ qua'}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+                          {rep.description}
+                        </p>
+                        {rep.imageUrl && (
+                          <a
+                            href={rep.imageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-block mt-1"
+                          >
+                            <img
+                              src={rep.imageUrl}
+                              alt={`Ảnh báo cáo ${rep.seatCode}`}
+                              className="h-24 rounded-lg border border-slate-300 dark:border-slate-700 object-cover"
+                            />
+                          </a>
+                        )}
+                        {rep.resolutionNote && (
+                          <div className="text-[11px] text-slate-500">
+                            Ghi chú xử lý ({rep.handledByName}): {rep.resolutionNote}
+                          </div>
+                        )}
+                      </div>
+
+                      {rep.status === 'pending' && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={processingId === `rep:${rep.id}`}
+                            onClick={() => handleResolveReport(rep, 'resolved', false)}
+                            className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Đánh dấu đã xử lý
+                          </button>
+                          <button
+                            type="button"
+                            disabled={processingId === `rep:${rep.id}`}
+                            onClick={() => handleResolveReport(rep, 'resolved', true)}
+                            className="px-3 py-2 rounded-xl bg-ptit hover:bg-ptit-dark text-white text-xs font-bold cursor-pointer"
+                          >
+                            Giải phóng ghế &amp; Xử lý
+                          </button>
+                          <button
+                            type="button"
+                            disabled={processingId === `rep:${rep.id}`}
+                            onClick={() => handleResolveReport(rep, 'dismissed', false)}
+                            className="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                          >
+                            Bỏ qua
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : activeTab === 'lockers' ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+                {(data.lockers || []).map((lk) => {
+                  const busy = lk.status === 'occupied';
+                  return (
+                    <div
+                      key={lk.code}
+                      className={`p-3 rounded-xl border flex flex-col justify-between gap-2 text-xs ${
+                        busy
+                          ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/70'
+                          : 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono font-extrabold text-sm text-slate-900 dark:text-white">
+                          {lk.code}
+                        </span>
+                        {busy ? (
+                          <Lock className="w-3.5 h-3.5 text-ptit" />
+                        ) : (
+                          <Unlock className="w-3.5 h-3.5 text-emerald-600" />
+                        )}
+                      </div>
+
+                      {busy ? (
+                        <div className="space-y-1">
+                          <div className="font-bold text-slate-800 dark:text-slate-200 truncate">
+                            Ghế {lk.seatCode}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 truncate">
+                            {lk.assignedStudentId}
+                          </div>
+                          <div className="text-[11px]">
+                            PIN: <strong className="font-mono text-ptit">{lk.pinCode}</strong>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={processingId === `lk:${lk.code}`}
+                            onClick={() => handleReleaseLocker(lk)}
+                            className="w-full mt-1 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Thu hồi tủ
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          Sẵn sàng cấp phát
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             ) : activeTab === 'completed' ? (
               data.recentCompleted.length === 0 ? (
                 <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">

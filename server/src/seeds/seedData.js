@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import { Seat } from '../models/Seat.js';
 import { User } from '../models/User.js';
 import { Booking } from '../models/Booking.js';
+import { Locker } from '../models/Locker.js';
+import { LibraryConfig } from '../models/LibraryConfig.js';
 import { generateSeatCatalog } from '../data/seatLayout.js';
 
 export async function ensureBaseSeed({ resetAll = false } = {}) {
@@ -151,4 +153,48 @@ export async function ensureBaseSeed({ resetAll = false } = {}) {
   if (unlockRes.modifiedCount > 0) {
     console.log(`Đã mở khóa ${unlockRes.modifiedCount} ghế demo về trạng thái trống (isDemoLocked: false).`);
   }
+
+  // 4. Đồng bộ 16 tủ đồ L01..L16
+  const lockerOps = Array.from({ length: 16 }, (_, idx) => {
+    const num = idx + 1;
+    const code = `L${String(num).padStart(2, '0')}`;
+    return {
+      updateOne: {
+        filter: { number: num },
+        update: {
+          $setOnInsert: {
+            number: num,
+            code,
+            status: 'available',
+            assignedBookingId: null,
+            assignedUserId: null,
+            assignedStudentId: '',
+            assignedUserName: '',
+            seatCode: '',
+            pinCode: '',
+            assignedAt: null,
+          },
+        },
+        upsert: true,
+      },
+    };
+  });
+  await Locker.bulkWrite(lockerOps);
+
+  // 5. Đồng bộ cấu hình thư viện mặc định (Ngày thường / Mùa thi)
+  await LibraryConfig.findOneAndUpdate(
+    { key: 'default' },
+    {
+      $setOnInsert: {
+        key: 'default',
+        mode: 'normal',
+        holdDurationMinutes: 5,
+        awayMaxMinutes: 20,
+        defaultSessionHours: 2,
+        reservationGraceMinutes: 15,
+        updatedByName: 'Hệ thống',
+      },
+    },
+    { upsert: true }
+  );
 }

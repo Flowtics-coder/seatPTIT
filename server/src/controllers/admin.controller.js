@@ -2,10 +2,14 @@
 import { Seat } from '../models/Seat.js';
 import { Booking } from '../models/Booking.js';
 import { User } from '../models/User.js';
+import { Reservation } from '../models/Reservation.js';
+import { SeatReport } from '../models/SeatReport.js';
+import { Waitlist } from '../models/Waitlist.js';
+import { Locker } from '../models/Locker.js';
 import { ZONES_META } from '../data/seatLayout.js';
 import { HttpError } from '../utils/HttpError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { expireOverdueBookings } from '../services/booking.service.js';
+import { expireOverdueBookings, getLibraryConfig } from '../services/booking.service.js';
 import { emitSeatsUpdated } from '../config/socket.js';
 
 const VALID_ROLES = ['student', 'receptionist', 'admin'];
@@ -27,13 +31,19 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
 
   const vnStartOfToday = getVietnamStartOfDay(now);
 
-  const [seatDocs, bookingDocs, totalUsers] = await Promise.all([
-    Seat.find({}).lean(),
-    Booking.find({})
-      .select('status totalFee holdStartedAt createdAt checkedOutAt seatZone')
-      .lean(),
-    User.countDocuments({ email: { $ne: 'demo_holder@ptit.internal' } }),
-  ]);
+  const [seatDocs, bookingDocs, totalUsers, reservationDocs, reportDocs, waitlistCount, occupiedLockers, cfg] =
+    await Promise.all([
+      Seat.find({}).lean(),
+      Booking.find({})
+        .select('status totalFee holdStartedAt createdAt checkedOutAt seatZone durationSeconds isOverstay endReason awayCount')
+        .lean(),
+      User.countDocuments({ email: { $ne: 'demo_holder@ptit.internal' } }),
+      Reservation.find({}).select('status startAt').lean(),
+      SeatReport.find({}).select('status').lean(),
+      Waitlist.countDocuments({ status: 'waiting' }),
+      Locker.countDocuments({ status: 'occupied' }),
+      getLibraryConfig(),
+    ]);
 
   // 1. Thống kê ghế & tỷ lệ lấp đầy theo 4 khu vực
   const zoneMap = {};
@@ -48,6 +58,7 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
       available: 0,
       pending: 0,
       occupied: 0,
+      away: 0,
       maintenance: 0,
       occupancyRate: 0,
       _priceSum: 0,
@@ -57,6 +68,7 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
   let availableSeats = 0;
   let pendingSeats = 0;
   let occupiedSeats = 0;
+  let awaySeats = 0;
   let maintenanceSeats = 0;
 
   for (const s of seatDocs) {
@@ -72,6 +84,9 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
     } else if (s.status === 'occupied') {
       occupiedSeats += 1;
       if (z) z.occupied += 1;
+    } else if (s.status === 'away') {
+      awaySeats += 1;
+      if (z) z.away += 1;
     } else if (s.status === 'pending_payment') {
       pendingSeats += 1;
       if (z) z.pending += 1;
@@ -83,7 +98,7 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
 
   const zones = Object.values(zoneMap).map((z) => {
     const usable = Math.max(1, z.total - z.maintenance);
-    const inUse = z.occupied + z.pending;
+    const inUse = z.occupied + z.away + z.pending;
     return {
       code: z.code,
       name: z.name,
@@ -93,18 +108,25 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
       available: z.available,
       pending: z.pending,
       occupied: z.occupied,
+      away: z.away,
       maintenance: z.maintenance,
       occupancyRate: Number(((inUse / usable) * 100).toFixed(1)),
     };
   });
 
-  // 2. Thống kê tổng lượt đặt, doanh thu & khung giờ trong ngày (giờ VN UTC+7)
+  // 2. Thống kê tổng lượt đặt, doanh thu, khung giờ & phân tích hành vi (No-show / Overstay)
   let bookingsToday = 0;
   let completedBookings = 0;
   let activeBookings = 0;
   let pendingBookings = 0;
   let totalRevenue = 0;
   let revenueToday = 0;
+
+  let expiredHoldNoShows = 0;
+  let overstayCount = 0;
+  let awayTimeoutCount = 0;
+  let lowEfficiencyCount = 0;
+  let totalCompletedSec = 0;
 
   const hourlyStats = Array.from({ length: 24 }, (_, hour) => ({
     hour,
@@ -121,9 +143,17 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
     if (isToday) bookingsToday += 1;
     if (b.status === 'active') activeBookings += 1;
     if (b.status === 'pending_payment') pendingBookings += 1;
+    if (b.status === 'expired' || b.status === 'cancelled') expiredHoldNoShows += 1;
+    if (b.isOverstay) overstayCount += 1;
+    if (b.endReason === 'away_timeout') awayTimeoutCount += 1;
 
     if (b.status === 'completed') {
       completedBookings += 1;
+      const dur = Number(b.durationSeconds) || 0;
+      totalCompletedSec += dur;
+      if (dur > 3 * 3600 || b.isOverstay || b.endReason === 'away_timeout') {
+        lowEfficiencyCount += 1;
+      }
       const fee = Number(b.totalFee) || 0;
       totalRevenue += fee;
       const checkoutMs = b.checkedOutAt ? new Date(b.checkedOutAt).getTime() : refMs;
@@ -141,8 +171,19 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
     }
   }
 
+  const resNoShowCount = reservationDocs.filter((r) => r.status === 'no_show').length;
+  const totalNoShowCount = expiredHoldNoShows + resNoShowCount;
+  const noShowBase = Math.max(1, bookingDocs.length + reservationDocs.length);
+  const noShowRate = Number(((totalNoShowCount / noShowBase) * 100).toFixed(1));
+
+  const paidBase = Math.max(1, completedBookings + activeBookings);
+  const overstayRate = Number(((overstayCount / paidBase) * 100).toFixed(1));
+  const avgSessionMinutes = completedBookings > 0 ? Math.round(totalCompletedSec / completedBookings / 60) : 0;
+
   const usableTotal = Math.max(1, seatDocs.length - maintenanceSeats);
-  const overallOccupancyRate = Number((((occupiedSeats + pendingSeats) / usableTotal) * 100).toFixed(1));
+  const overallOccupancyRate = Number(
+    (((occupiedSeats + awaySeats + pendingSeats) / usableTotal) * 100).toFixed(1)
+  );
 
   res.json({
     data: {
@@ -157,14 +198,104 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
         totalSeats: seatDocs.length,
         availableSeats,
         pendingSeats,
-        occupiedSeats,
+        occupiedSeats: occupiedSeats + awaySeats,
+        awaySeats,
         maintenanceSeats,
         occupancyRate: overallOccupancyRate,
         totalUsers,
+        occupiedLockers,
+        waitlistCount,
+      },
+      behaviorMetrics: {
+        noShowCount: totalNoShowCount,
+        expiredHoldNoShows,
+        reservationNoShows: resNoShowCount,
+        noShowRate,
+        overstayCount,
+        overstayRate,
+        awayTimeoutCount,
+        lowEfficiencyCount,
+        avgSessionMinutes,
+        reportCount: reportDocs.length,
+        pendingReportCount: reportDocs.filter((r) => r.status === 'pending').length,
+        scheduledCount: reservationDocs.length,
+        waitlistCount,
+      },
+      libraryConfig: {
+        mode: cfg.mode,
+        holdDurationMinutes: cfg.holdDurationMinutes,
+        awayMaxMinutes: cfg.awayMaxMinutes,
+        defaultSessionHours: cfg.defaultSessionHours,
+        reservationGraceMinutes: cfg.reservationGraceMinutes,
+        updatedByName: cfg.updatedByName,
       },
       zones,
       hourlyStats,
       serverTime: now.toISOString(),
+    },
+  });
+});
+
+export const updateLibraryConfig = asyncHandler(async (req, res) => {
+  const staff = await User.findById(req.user.id).lean();
+  const cfg = await getLibraryConfig();
+
+  const { mode, holdDurationMinutes, awayMaxMinutes, defaultSessionHours, applyModePreset } = req.body || {};
+
+  if (mode && ['normal', 'exam'].includes(mode)) {
+    cfg.mode = mode;
+    if (applyModePreset) {
+      if (mode === 'exam') {
+        cfg.holdDurationMinutes = 3;
+        cfg.awayMaxMinutes = 15;
+        cfg.defaultSessionHours = 3;
+      } else {
+        cfg.holdDurationMinutes = 5;
+        cfg.awayMaxMinutes = 20;
+        cfg.defaultSessionHours = 2;
+      }
+    }
+  }
+
+  if (holdDurationMinutes !== undefined) {
+    const val = Number(holdDurationMinutes);
+    if (!Number.isFinite(val) || val < 1 || val > 30) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Thời gian giữ chỗ phải từ 1 đến 30 phút');
+    }
+    cfg.holdDurationMinutes = Math.round(val);
+  }
+
+  if (awayMaxMinutes !== undefined) {
+    const val = Number(awayMaxMinutes);
+    if (!Number.isFinite(val) || val < 5 || val > 60) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Thời gian tạm nghỉ tối đa từ 5 đến 60 phút');
+    }
+    cfg.awayMaxMinutes = Math.round(val);
+  }
+
+  if (defaultSessionHours !== undefined) {
+    const val = Number(defaultSessionHours);
+    if (!Number.isFinite(val) || val < 1 || val > 8) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Thời lượng mặc định từ 1 đến 8 giờ');
+    }
+    cfg.defaultSessionHours = Math.round(val);
+  }
+
+  cfg.updatedByName = staff ? `${staff.fullName} (${staff.studentId})` : 'Admin';
+  await cfg.save();
+  emitSeatsUpdated({ reason: 'config_updated', mode: cfg.mode });
+
+  res.json({
+    data: {
+      libraryConfig: {
+        mode: cfg.mode,
+        holdDurationMinutes: cfg.holdDurationMinutes,
+        awayMaxMinutes: cfg.awayMaxMinutes,
+        defaultSessionHours: cfg.defaultSessionHours,
+        reservationGraceMinutes: cfg.reservationGraceMinutes,
+        updatedByName: cfg.updatedByName,
+      },
+      message: `Đã cập nhật cấu hình chế độ "${cfg.mode === 'exam' ? 'Mùa thi Cao điểm' : 'Ngày thường'}" (Giữ chỗ ${cfg.holdDurationMinutes}p • Tạm nghỉ ${cfg.awayMaxMinutes}p).`,
     },
   });
 });
@@ -190,7 +321,6 @@ export const updateSeatAdmin = asyncHandler(async (req, res) => {
     throw new HttpError(400, 'VALIDATION_ERROR', 'Trạng thái bảo trì phải là true hoặc false');
   }
 
-  // Hỗ trợ cập nhật giá trực tiếp theo mã khu vực (PTIT_PC / PC_12 / GHE_DON / CUA_SO)
   if (ZONES_META[rawCode]) {
     if (parsedRate === undefined && isMaintenance === undefined) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Vui lòng cung cấp đơn giá giờ hoặc trạng thái bảo trì');
@@ -203,7 +333,7 @@ export const updateSeatAdmin = asyncHandler(async (req, res) => {
       if (isMaintenance === true) {
         const busyCount = await Seat.countDocuments({
           zone: rawCode,
-          status: { $in: ['pending_payment', 'occupied'] },
+          status: { $in: ['pending_payment', 'occupied', 'away'] },
         });
         if (busyCount > 0) {
           throw new HttpError(
@@ -230,7 +360,6 @@ export const updateSeatAdmin = asyncHandler(async (req, res) => {
     });
   }
 
-  // Cập nhật theo mã ghế cụ thể (có thể kèm applyToZone: true để áp dụng đơn giá cho cả khu)
   const seat = await Seat.findOne({ code: rawCode });
   if (!seat) {
     throw new HttpError(404, 'SEAT_NOT_FOUND', `Không tìm thấy ghế ${rawCode}`);

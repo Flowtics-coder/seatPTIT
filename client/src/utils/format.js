@@ -94,7 +94,23 @@ export function getStatusLabel(status) {
   if (status === 'available') return 'Còn trống';
   if (status === 'pending_payment') return 'Đang đợi thanh toán';
   if (status === 'occupied') return 'Đã đặt';
+  if (status === 'away') return 'Tạm nghỉ (≤20p)';
   return status;
+}
+
+export function getEndReasonLabel(reason) {
+  switch (reason) {
+    case 'manual_checkout':
+      return 'Tự Checkout';
+    case 'receptionist_checkout':
+      return 'Receptionist Checkout';
+    case 'away_timeout':
+      return 'Quá 20p Tạm nghỉ';
+    case 'force_release':
+      return 'Nhân viên giải phóng';
+    default:
+      return '';
+  }
 }
 
 export function getBookingStatusLabel(status) {

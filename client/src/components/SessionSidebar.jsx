@@ -1,5 +1,6 @@
 // client/src/components/SessionSidebar.jsx
 // Flat monochrome architectural Seat Inspector + active session controller.
+import { useEffect, useState } from 'react';
 import {
   Clock,
   QrCode,
@@ -11,6 +12,14 @@ import {
   Ban,
   Check,
   Minus,
+  Coffee,
+  Play,
+  PlusCircle,
+  Lock,
+  Unlock,
+  Users,
+  CalendarClock,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   formatMMSS,
@@ -25,12 +34,10 @@ function getSeatDotColor(seat) {
   if (seat.isMaintenance) return '#71717a';
   if (seat.status === 'available') return '#16a34a';
   if (seat.status === 'pending_payment') return '#d97706';
+  if (seat.status === 'away') return '#f97316';
   return '#c8102e';
 }
 
-/**
- * Minimalist 2-tone architectural line-art wireframe (strictly flat, zero 3D/rainbow colors)
- */
 function SeatBlueprintSchematic({ seat }) {
   if (!seat) return null;
   const dotColor = getSeatDotColor(seat);
@@ -86,19 +93,36 @@ function SeatBlueprintSchematic({ seat }) {
 
 export default function SessionSidebar({
   selectedSeat,
+  seats = [],
   activeBooking,
   penalty,
+  libraryConfig,
   holdRemainingSec = 0,
   studyElapsedSec = 0,
+  awayRemainingSec = 0,
+  plannedRemainingSec = 0,
   banRemainingSec = 0,
   submitting = false,
   onHoldSeat,
   onOpenPaymentModal,
   onCheckoutSeat,
+  onStartAway,
+  onResumeAway,
+  onExtendBooking,
+  onToggleStudyBuddy,
+  onAssignLocker,
+  onReleaseLocker,
+  onOpenAdvanceBooking,
+  onOpenReportSeat,
   onFocusSeat3D,
 }) {
   const isBanned = Boolean(penalty?.isBanned && banRemainingSec > 0);
   const hasActive = Boolean(activeBooking);
+  const [buddyCourse, setBuddyCourse] = useState('');
+
+  useEffect(() => {
+    setBuddyCourse(activeBooking?.studyBuddyCourse || '');
+  }, [activeBooking?.studyBuddyCourse]);
 
   const estimatedLiveFee =
     activeBooking?.status === 'active'
@@ -112,9 +136,26 @@ export default function SessionSidebar({
         )
       : 0;
 
+  // Tìm ghế đối tác trong cùng cụm bàn đôi PC_12 (PC01<->PC02, PC03<->PC04...)
+  const partnerSeat = (() => {
+    if (!selectedSeat || selectedSeat.zone !== 'PC_12') return null;
+    const num = Number(selectedSeat.code.replace('PC', ''));
+    if (!Number.isFinite(num)) return null;
+    const partnerNum = num % 2 === 1 ? num + 1 : num - 1;
+    const partnerCode = `PC${String(partnerNum).padStart(2, '0')}`;
+    return seats.find((s) => s.code === partnerCode) || null;
+  })();
+
+  const isLowRemaining =
+    activeBooking?.status === 'active' &&
+    activeBooking?.plannedEndAt &&
+    plannedRemainingSec <= 15 * 60;
+
+  const awayMaxMin = libraryConfig?.awayMaxMinutes || 20;
+
   return (
     <div className="flex flex-col gap-3">
-      {/* 1. PHIÊN CHỖ NGỒI CỦA BẠN (Compact when idle, structured when active) */}
+      {/* 1. PHIÊN CHỖ NGỒI CỦA BẠN */}
       <div className="bg-white dark:bg-[#111113] rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
         {!activeBooking ? (
           <div className="px-4 py-3 flex items-center justify-between gap-2">
@@ -123,7 +164,7 @@ export default function SessionSidebar({
                 Phiên của bạn
               </div>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5 truncate">
-                Chọn ghế trống • Phím <kbd className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">E</kbd> đặt,{' '}
+                Chọn ghế trống • <kbd className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">E</kbd> đặt,{' '}
                 <kbd className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">F</kbd> ngồi thử
               </p>
             </div>
@@ -149,9 +190,7 @@ export default function SessionSidebar({
             <div className="p-4 space-y-3">
               <div className="flex items-end justify-between gap-2">
                 <div>
-                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Hết hạn giữ chỗ sau
-                  </div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Hết hạn giữ chỗ sau</div>
                   <div className="text-3xl font-bold font-mono tabular-nums tracking-tight text-zinc-950 dark:text-zinc-50 mt-0.5">
                     {formatMMSS(holdRemainingSec)}
                   </div>
@@ -169,7 +208,7 @@ export default function SessionSidebar({
               <button
                 type="button"
                 onClick={onOpenPaymentModal}
-                className="w-full h-10 px-4 rounded-lg bg-ptit hover:bg-ptit-dark text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 active:scale-[0.985] cursor-pointer"
+                className="w-full h-10 px-4 rounded-lg bg-ptit hover:bg-ptit-dark text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 <QrCode className="w-4 h-4" />
                 Mở mã VietQR thanh toán
@@ -177,13 +216,17 @@ export default function SessionSidebar({
             </div>
           </div>
         ) : (
-          /* Đã thanh toán -> Đang tính giờ + Nút Checkout ngay */
-          <div className="border-t-2 border-ptit">
+          /* Đã thanh toán -> Tính giờ + Tạm nghỉ (20p) + Gia hạn + Tủ đồ + Study Buddy */
+          <div className={`border-t-2 ${activeBooking.isAway ? 'border-orange-500' : 'border-ptit'}`}>
             <div className="px-4 py-3 border-b border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-ptit shrink-0" />
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    activeBooking.isAway ? 'bg-orange-500 animate-pulse' : 'bg-ptit'
+                  }`}
+                />
                 <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                  Đang sử dụng • Tính giờ
+                  {activeBooking.isAway ? `Tạm nghỉ (còn ${formatMMSS(awayRemainingSec)})` : 'Đang sử dụng • Tính giờ'}
                 </span>
               </div>
               <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100">
@@ -194,9 +237,7 @@ export default function SessionSidebar({
             <div className="p-4 space-y-3">
               <div className="flex items-end justify-between gap-3">
                 <div>
-                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Thời gian đã ngồi
-                  </div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Thời gian đã ngồi</div>
                   <div className="text-3xl font-bold font-mono tabular-nums tracking-tight text-zinc-950 dark:text-zinc-50 mt-0.5">
                     {formatHHMMSS(studyElapsedSec)}
                   </div>
@@ -221,11 +262,164 @@ export default function SessionSidebar({
                 </div>
               </div>
 
+              {/* Cảnh báo sắp hết giờ / Quá giờ dự kiến */}
+              {activeBooking.plannedEndAt && (
+                <div
+                  className={`px-3 py-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+                    isLowRemaining
+                      ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                      : 'bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold">
+                      {plannedRemainingSec <= 0
+                        ? 'Đã quá giờ dự kiến (Overstay)!'
+                        : plannedRemainingSec <= 15 * 60
+                        ? `Sắp hết giờ: còn ${formatMMSS(plannedRemainingSec)}`
+                        : `Dự kiến kết thúc: ${activeBooking.plannedEndAtVn?.slice(0, 5)}`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => onExtendBooking?.(1)}
+                    className="shrink-0 h-7 px-2 rounded-md bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <PlusCircle className="w-3 h-3" />
+                    +1h
+                  </button>
+                </div>
+              )}
+
+              {/* Chế độ Tạm rời chỗ (Away Mode <= 20 phút) */}
+              {activeBooking.isAway ? (
+                <div className="p-3 rounded-xl bg-orange-50 dark:bg-orange-950/35 border border-orange-200 dark:border-orange-800/70 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-orange-700 dark:text-orange-300 flex items-center gap-1.5">
+                      <Coffee className="w-3.5 h-3.5" />
+                      Đang tạm rời chỗ
+                    </span>
+                    <span className="font-mono font-extrabold text-orange-700 dark:text-orange-300 tabular-nums">
+                      {formatMMSS(awayRemainingSec)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-orange-700/80 dark:text-orange-300/80">
+                    Quá {awayMaxMin} phút không quay lại, hệ thống sẽ tự kết thúc phiên để nhường ghế.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={onResumeAway}
+                    className="w-full h-9 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    Tôi đã quay lại (Tiếp tục học)
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={onStartAway}
+                  className="w-full h-9 px-3 rounded-lg bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/30 dark:hover:bg-orange-950/50 border border-orange-200 dark:border-orange-800/70 text-orange-700 dark:text-orange-300 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <Coffee className="w-3.5 h-3.5" />
+                  Tạm nghỉ (tối đa {awayMaxMin} phút)
+                </button>
+              )}
+
+              {/* Tủ đồ cá nhân (16 tủ L01..L16) */}
+              <div className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 text-xs">
+                {activeBooking.lockerCode ? (
+                  <>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Lock className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                      <div className="truncate">
+                        <span className="font-bold text-zinc-900 dark:text-zinc-100">
+                          Tủ {activeBooking.lockerCode}
+                        </span>{' '}
+                        • PIN:{' '}
+                        <span className="font-mono font-extrabold text-ptit dark:text-rose-400">
+                          {activeBooking.lockerPin}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={onReleaseLocker}
+                      className="shrink-0 h-7 px-2 rounded-md bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px] font-semibold hover:text-ptit cursor-pointer"
+                    >
+                      Trả tủ
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300 text-[11px]">
+                      <Unlock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <span>Gửi balo vào tủ đồ (16 ngăn)</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => onAssignLocker?.()}
+                      className="shrink-0 h-7 px-2.5 rounded-md bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Cấp tủ &amp; PIN
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Study Buddy (chỉ ở khu bàn đôi PC_12) */}
+              {activeBooking.seatZone === 'PC_12' && (
+                <div className="p-2.5 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-indigo-800 dark:text-indigo-200 flex items-center gap-1.5 text-[11px]">
+                      <Users className="w-3.5 h-3.5" />
+                      Ngồi ghép (Study Buddy)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() =>
+                        onToggleStudyBuddy?.(!activeBooking.studyBuddyEnabled, buddyCourse)
+                      }
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
+                        activeBooking.studyBuddyEnabled
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-300 dark:border-zinc-700'
+                      }`}
+                    >
+                      {activeBooking.studyBuddyEnabled ? 'Đang bật' : 'Đang tắt'}
+                    </button>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={buddyCourse}
+                      onChange={(e) => setBuddyCourse(e.target.value)}
+                      placeholder="VD: CNTT D22 - CTDL&GT..."
+                      className="flex-1 h-7 px-2 rounded-md bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-800 text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => onToggleStudyBuddy?.(true, buddyCourse)}
+                      className="h-7 px-2.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Lưu
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={submitting}
                 onClick={onCheckoutSeat}
-                className="w-full h-10 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 disabled:opacity-50 text-white dark:text-zinc-950 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 active:scale-[0.985] cursor-pointer"
+                className="w-full h-10 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 disabled:opacity-50 text-white dark:text-zinc-950 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 {submitting ? 'Đang Checkout...' : `Checkout & Trả ghế ${activeBooking.seatCode}`}
@@ -243,7 +437,6 @@ export default function SessionSidebar({
           </div>
         ) : (
           <>
-            {/* Top Identity Block (Clean Monochrome + Wireframe Schematic) */}
             <div className="p-4 border-b border-zinc-100 dark:border-zinc-800/90 flex items-center justify-between gap-3">
               <div className="space-y-1.5 min-w-0">
                 <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
@@ -271,8 +464,49 @@ export default function SessionSidebar({
               <SeatBlueprintSchematic seat={selectedSeat} />
             </div>
 
-            {/* Clean Hairline Key-Value Spec Table */}
-            <dl className="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs px-4">
+            {/* Study Buddy notice on this seat or partner seat */}
+            {(selectedSeat.studyBuddyEnabled || partnerSeat?.studyBuddyEnabled) && (
+              <div className="mx-4 mt-3 p-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70 text-[11px] text-indigo-800 dark:text-indigo-200 flex items-start gap-2">
+                <Users className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600 dark:text-indigo-400" />
+                <div>
+                  <div className="font-bold">
+                    {selectedSeat.studyBuddyEnabled
+                      ? `Ghế ${selectedSeat.code} đang mở Ngồi ghép`
+                      : `Ghế bên cạnh (${partnerSeat.code}) đang tìm bạn học cùng!`}
+                  </div>
+                  <div className="text-indigo-700/90 dark:text-indigo-300/90 mt-0.5">
+                    Môn/Khóa:{' '}
+                    <strong>
+                      {selectedSeat.studyBuddyEnabled
+                        ? selectedSeat.studyBuddyCourse
+                        : partnerSeat.studyBuddyCourse}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Upcoming Reservations notice */}
+            {selectedSeat.upcomingReservations?.length > 0 && (
+              <div className="mx-4 mt-3 p-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/60 text-[11px] text-sky-800 dark:text-sky-200">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  Lịch đặt trước trên ghế này:
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {selectedSeat.upcomingReservations.map((r) => (
+                    <span
+                      key={r.id}
+                      className="px-1.5 py-0.5 rounded bg-white dark:bg-zinc-900 border border-sky-200 dark:border-sky-800 font-mono text-[10px]"
+                    >
+                      {r.startTime}–{r.endTime}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <dl className="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs px-4 mt-1">
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-zinc-500 dark:text-zinc-400 shrink-0">Khu vực</dt>
                 <dd className="font-semibold text-zinc-900 dark:text-zinc-100 text-right truncate">
@@ -294,7 +528,6 @@ export default function SessionSidebar({
               </div>
             </dl>
 
-            {/* Monochrome Amenity Strip (3 uniform flat cells, zero rainbow colors) */}
             <div className="px-4 py-3 border-t border-zinc-100 dark:border-zinc-800/80">
               <div className="grid grid-cols-3 gap-2">
                 <div
@@ -347,12 +580,11 @@ export default function SessionSidebar({
               </div>
             </div>
 
-            {/* Crisp Action Stack (Secondary Outline + Primary Solid Flat CTA) */}
             <div className="p-4 pt-2 space-y-2">
               <button
                 type="button"
                 onClick={() => onFocusSeat3D?.(selectedSeat.code)}
-                className="w-full h-10 px-4 rounded-lg bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-100 font-semibold text-xs sm:text-sm border border-zinc-200 dark:border-zinc-700 inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 active:scale-[0.985] cursor-pointer"
+                className="w-full h-9 px-4 rounded-lg bg-white hover:bg-zinc-100 dark:bg-[#18181B] dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-100 font-semibold text-xs border border-zinc-200 dark:border-zinc-700 inline-flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 <Eye className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
                 Ngồi thử góc nhìn 360° ({selectedSeat.code})
@@ -382,9 +614,11 @@ export default function SessionSidebar({
                   type="button"
                   disabled={submitting}
                   onClick={() => onHoldSeat?.(selectedSeat.code)}
-                  className="w-full h-11 px-4 rounded-lg bg-ptit hover:bg-ptit-dark disabled:opacity-50 text-white font-semibold text-sm transition-[background-color,transform] duration-150 active:scale-[0.985] cursor-pointer"
+                  className="w-full h-10 px-4 rounded-lg bg-ptit hover:bg-ptit-dark disabled:opacity-50 text-white font-semibold text-xs sm:text-sm transition cursor-pointer"
                 >
-                  {submitting ? 'Đang giữ chỗ...' : 'Đặt giữ chỗ (5 phút thanh toán)'}
+                  {submitting
+                    ? 'Đang giữ chỗ...'
+                    : `Đặt giữ chỗ (${libraryConfig?.holdDurationMinutes || 5} phút thanh toán)`}
                 </button>
               ) : selectedSeat.status === 'available' && hasActive ? (
                 <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
@@ -407,13 +641,35 @@ export default function SessionSidebar({
                 <button
                   type="button"
                   disabled
-                  className="w-full h-10 px-4 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800 font-medium text-xs sm:text-sm cursor-not-allowed"
+                  className="w-full h-9 px-4 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800 font-medium text-xs cursor-not-allowed"
                 >
                   {selectedSeat.status === 'pending_payment'
                     ? 'Ghế đang có người đợi thanh toán'
+                    : selectedSeat.status === 'away'
+                    ? 'Người đặt đang tạm nghỉ (≤20p)'
                     : 'Ghế này đã có người đặt'}
                 </button>
               )}
+
+              {/* Nút Đặt lịch trước + Báo cáo chiếm chỗ */}
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenAdvanceBooking?.(selectedSeat.code)}
+                  className="h-8 px-2.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <CalendarClock className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                  Đặt lịch trước
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenReportSeat?.(selectedSeat.code)}
+                  className="h-8 px-2.5 rounded-lg bg-zinc-100 hover:bg-rose-50 dark:bg-zinc-900 dark:hover:bg-rose-950/30 border border-zinc-200 dark:border-zinc-800 text-[11px] font-semibold text-zinc-700 hover:text-ptit dark:text-zinc-200 dark:hover:text-rose-400 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
+                  Báo chiếm chỗ
+                </button>
+              </div>
             </div>
           </>
         )}

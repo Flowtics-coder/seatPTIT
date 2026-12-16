@@ -2,15 +2,19 @@
 import { Seat } from '../models/Seat.js';
 import { Booking } from '../models/Booking.js';
 import { User } from '../models/User.js';
+import { Reservation } from '../models/Reservation.js';
 import { HttpError } from '../utils/HttpError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import {
-  HOLD_DURATION_MS,
+  getLibraryConfig,
   expireOverdueBookings,
   generatePaymentCode,
   generateCheckoutCode,
   calculateUsageFee,
   serializeBooking,
+  releaseLockerForBooking,
+  notifyWaitlistForSeat,
+  clearSeatPayload,
 } from '../services/booking.service.js';
 import {
   syncUserPenaltyState,
@@ -33,10 +37,7 @@ export const getMyBookings = asyncHandler(async (req, res) => {
       userId: user._id,
       status: { $in: ['pending_payment', 'active'] },
     }).sort({ createdAt: -1 }),
-    Booking.find({ userId: user._id })
-      .sort({ createdAt: -1 })
-      .limit(20)
-      .lean(),
+    Booking.find({ userId: user._id }).sort({ createdAt: -1 }).limit(20).lean(),
   ]);
 
   res.json({
@@ -58,8 +59,6 @@ export const holdSeat = asyncHandler(async (req, res) => {
   await syncUserPenaltyState(user, now);
 
   const penalty = buildPenaltySummary(user, now);
-
-  // 1. Kiểm tra tài khoản có đang bị cấm đặt chỗ hay không
   if (penalty.isBanned) {
     throw new HttpError(
       403,
@@ -69,7 +68,6 @@ export const holdSeat = asyncHandler(async (req, res) => {
     );
   }
 
-  // 2. Bắt buộc phải checkout hoặc hoàn tất đơn cũ mới được đặt chỗ tiếp
   const existingBooking = await Booking.findOne({
     userId: user._id,
     status: { $in: ['pending_payment', 'active'] },
@@ -90,9 +88,10 @@ export const holdSeat = asyncHandler(async (req, res) => {
     );
   }
 
-  // 3. Atomic reserve ghế (chỉ thành công khi ghế còn available)
+  const cfg = await getLibraryConfig();
+  const holdMs = (cfg.holdDurationMinutes || 5) * 60 * 1000;
   const seatCode = req.body.seatCode.trim().toUpperCase();
-  const holdExpiresAt = new Date(now.getTime() + HOLD_DURATION_MS);
+  const holdExpiresAt = new Date(now.getTime() + holdMs);
 
   const reservedSeat = await Seat.findOneAndUpdate(
     { code: seatCode, status: 'available', isMaintenance: { $ne: true } },
@@ -124,11 +123,12 @@ export const holdSeat = asyncHandler(async (req, res) => {
       'SEAT_NOT_AVAILABLE',
       existingSeat.status === 'pending_payment'
         ? `Ghế ${seatCode} đang có người giữ chỗ chờ thanh toán`
+        : existingSeat.status === 'away'
+        ? `Ghế ${seatCode} đang có người tạm rời chỗ (chờ quay lại)`
         : `Ghế ${seatCode} đã có người ngồi`
     );
   }
 
-  // 4. Tạo bản ghi Booking
   try {
     const booking = await Booking.create({
       seatId: reservedSeat._id,
@@ -158,18 +158,9 @@ export const holdSeat = asyncHandler(async (req, res) => {
       },
     });
   } catch (err) {
-    // Rollback ghế nếu tạo booking lỗi
     await Seat.updateOne(
       { _id: reservedSeat._id, occupiedByUserId: user._id, status: 'pending_payment' },
-      {
-        $set: {
-          status: 'available',
-          currentBookingId: null,
-          occupiedByUserId: null,
-          holdExpiresAt: null,
-          paidAt: null,
-        },
-      }
+      { $set: clearSeatPayload() }
     );
     throw err;
   }
@@ -193,7 +184,7 @@ export const confirmPayment = asyncHandler(async (req, res) => {
     throw new HttpError(
       409,
       'HOLD_EXPIRED',
-      'Đã quá hạn 5 phút thanh toán! Ghế đã được trả lại trạng thái trống và hệ thống đã ghi nhận 1 lần giữ chỗ không thanh toán.',
+      'Đã quá hạn thanh toán! Ghế đã được trả lại trạng thái trống và hệ thống đã ghi nhận 1 lần giữ chỗ không thanh toán.',
       { penalty: buildPenaltySummary(user, now) }
     );
   }
@@ -208,18 +199,26 @@ export const confirmPayment = asyncHandler(async (req, res) => {
     throw new HttpError(
       409,
       'HOLD_EXPIRED',
-      'Đã hết 5 phút thanh toán! Hệ thống đã tự động hủy giữ chỗ.',
+      'Đã hết hạn thanh toán! Hệ thống đã tự động hủy giữ chỗ.',
       { penalty: buildPenaltySummary(user, now) }
     );
   }
 
-  // Chuyển sang trạng thái ĐÃ THANH TOÁN & BẮT ĐẦU TÍNH GIỜ
+  const cfg = await getLibraryConfig();
+  const reqHours = Number(req.body?.plannedHours);
+  const plannedHours =
+    Number.isFinite(reqHours) && reqHours >= 1 && reqHours <= 8
+      ? Math.round(reqHours)
+      : cfg.defaultSessionHours || 2;
+  const plannedEndAt = new Date(now.getTime() + plannedHours * 60 * 60 * 1000);
+
   const paidBooking = await Booking.findOneAndUpdate(
     { _id: booking._id, status: 'pending_payment' },
     {
       $set: {
         status: 'active',
         paidAt: now,
+        plannedEndAt,
       },
     },
     { new: true }
@@ -235,6 +234,7 @@ export const confirmPayment = asyncHandler(async (req, res) => {
       $set: {
         status: 'occupied',
         paidAt: now,
+        plannedEndAt,
         holdExpiresAt: null,
       },
     }
@@ -248,7 +248,7 @@ export const confirmPayment = asyncHandler(async (req, res) => {
     data: {
       booking: serializeBooking(paidBooking, now),
       penalty: buildPenaltySummary(user, now),
-      message: `Thanh toán thành công ghế ${paidBooking.seatCode}! Đồng hồ tính giờ đã bắt đầu lúc ${formatVietnamDateTime(now)}.`,
+      message: `Thanh toán thành công ghế ${paidBooking.seatCode}! Đồng hồ tính giờ bắt đầu lúc ${formatVietnamDateTime(now)} (dự kiến ${plannedHours}h).`,
       serverTime: now.toISOString(),
     },
   });
@@ -282,7 +282,7 @@ export const cancelPendingHold = asyncHandler(async (req, res) => {
   const mode = req.body?.mode === 'simulate_timeout' ? 'expired' : 'cancelled';
   const reason =
     mode === 'expired'
-      ? `Quá hạn 5 phút thanh toán giữ chỗ ghế ${booking.seatCode}`
+      ? `Quá hạn thanh toán giữ chỗ ghế ${booking.seatCode}`
       : `Hủy giữ chỗ ghế ${booking.seatCode} khi chưa thanh toán`;
 
   const updated = await Booking.findOneAndUpdate(
@@ -291,6 +291,7 @@ export const cancelPendingHold = asyncHandler(async (req, res) => {
       $set: {
         status: mode,
         penaltyApplied: true,
+        endReason: mode === 'expired' ? 'hold_timeout' : 'user_cancelled',
       },
     },
     { new: true }
@@ -300,20 +301,16 @@ export const cancelPendingHold = asyncHandler(async (req, res) => {
     throw new HttpError(409, 'INVALID_BOOKING_STATE', 'Phiếu giữ chỗ đã được xử lý trước đó');
   }
 
-  await Seat.updateOne(
+  const releasedSeat = await Seat.findOneAndUpdate(
     { _id: updated.seatId, currentBookingId: updated._id },
-    {
-      $set: {
-        status: 'available',
-        currentBookingId: null,
-        occupiedByUserId: null,
-        holdExpiresAt: null,
-        paidAt: null,
-      },
-    }
+    { $set: clearSeatPayload() },
+    { new: true }
   );
 
   const penaltyResult = await recordUnpaidHoldPenalty(req.user.id, reason, now);
+  if (releasedSeat) {
+    await notifyWaitlistForSeat(releasedSeat, now);
+  }
   emitSeatsUpdated({ reason: mode, seatCode: updated.seatCode });
 
   res.json({
@@ -340,22 +337,25 @@ export const checkoutMyBooking = asyncHandler(async (req, res) => {
   });
 
   if (!booking) {
-    throw new HttpError(
-      404,
-      'ACTIVE_BOOKING_NOT_FOUND',
-      'Không tìm thấy phiên đang sử dụng để Checkout'
-    );
+    throw new HttpError(404, 'ACTIVE_BOOKING_NOT_FOUND', 'Không tìm thấy phiên đang sử dụng để Checkout');
   }
 
   const paidTime = booking.paidAt ? new Date(booking.paidAt) : new Date(booking.createdAt);
   const durationSeconds = Math.max(1, Math.floor((now.getTime() - paidTime.getTime()) / 1000));
   const totalFee = calculateUsageFee(durationSeconds, booking.pricePerHour);
+  const overstay = Boolean(
+    booking.isOverstay || (booking.plannedEndAt && now.getTime() > new Date(booking.plannedEndAt).getTime())
+  );
 
   const completed = await Booking.findOneAndUpdate(
     { _id: booking._id, status: 'active' },
     {
       $set: {
         status: 'completed',
+        isAway: false,
+        awayExpiresAt: null,
+        isOverstay: overstay,
+        endReason: 'manual_checkout',
         checkedOutAt: now,
         checkedOutBy: user._id,
         checkedOutByName: `${user.fullName} (Tự Checkout)`,
@@ -370,18 +370,15 @@ export const checkoutMyBooking = asyncHandler(async (req, res) => {
     throw new HttpError(409, 'ALREADY_CHECKED_OUT', 'Phiên ngồi này đã được Checkout trước đó');
   }
 
-  await Seat.updateOne(
+  await releaseLockerForBooking(completed._id);
+  const releasedSeat = await Seat.findOneAndUpdate(
     { _id: completed.seatId, currentBookingId: completed._id },
-    {
-      $set: {
-        status: 'available',
-        currentBookingId: null,
-        occupiedByUserId: null,
-        holdExpiresAt: null,
-        paidAt: null,
-      },
-    }
+    { $set: clearSeatPayload() },
+    { new: true }
   );
+  if (releasedSeat) {
+    await notifyWaitlistForSeat(releasedSeat, now);
+  }
   emitSeatsUpdated({ reason: 'student_checkout', seatCode: completed.seatCode });
 
   await syncUserPenaltyState(user, now);
@@ -390,7 +387,209 @@ export const checkoutMyBooking = asyncHandler(async (req, res) => {
     data: {
       booking: serializeBooking(completed, now),
       penalty: buildPenaltySummary(user, now),
-      message: `Checkout thành công ghế ${completed.seatCode}! Tổng thời gian và phí đã được ghi nhận lúc ${formatVietnamDateTime(now)}.`,
+      message: `Checkout thành công ghế ${completed.seatCode}! Thời gian & phí đã được ghi nhận lúc ${formatVietnamDateTime(now)}.`,
+      serverTime: now.toISOString(),
+    },
+  });
+});
+
+// ========== TẠM RỜI CHỖ (AWAY MODE — tối đa 20 phút) ==========
+export const startAwayMode = asyncHandler(async (req, res) => {
+  const now = new Date();
+  await expireOverdueBookings(now);
+
+  const booking = await Booking.findOne({
+    _id: req.params.id,
+    userId: req.user.id,
+    status: 'active',
+  });
+
+  if (!booking) {
+    throw new HttpError(404, 'ACTIVE_BOOKING_NOT_FOUND', 'Bạn không có phiên ngồi đang hoạt động');
+  }
+  if (booking.isAway) {
+    throw new HttpError(409, 'ALREADY_AWAY', 'Bạn đang ở trạng thái Tạm rời chỗ');
+  }
+
+  const cfg = await getLibraryConfig();
+  const awayMs = (cfg.awayMaxMinutes || 20) * 60 * 1000;
+  const awayExpiresAt = new Date(now.getTime() + awayMs);
+
+  booking.isAway = true;
+  booking.awayStartedAt = now;
+  booking.awayExpiresAt = awayExpiresAt;
+  booking.awayCount = (booking.awayCount || 0) + 1;
+  await booking.save();
+
+  await Seat.updateOne(
+    { _id: booking.seatId, currentBookingId: booking._id },
+    {
+      $set: {
+        status: 'away',
+        awayStartedAt: now,
+        awayExpiresAt,
+      },
+    }
+  );
+  emitSeatsUpdated({ reason: 'away_start', seatCode: booking.seatCode });
+
+  res.json({
+    data: {
+      booking: serializeBooking(booking, now),
+      message: `Đã chuyển ghế ${booking.seatCode} sang chế độ Tạm nghỉ (tối đa ${cfg.awayMaxMinutes || 20} phút). Hãy quay lại bấm Tiếp tục trước khi hết giờ!`,
+      serverTime: now.toISOString(),
+    },
+  });
+});
+
+export const resumeFromAway = asyncHandler(async (req, res) => {
+  const now = new Date();
+  await expireOverdueBookings(now);
+
+  const booking = await Booking.findOne({
+    _id: req.params.id,
+    userId: req.user.id,
+    status: 'active',
+  });
+
+  if (!booking) {
+    throw new HttpError(
+      404,
+      'ACTIVE_BOOKING_NOT_FOUND',
+      'Phiên ngồi đã kết thúc hoặc quá hạn 20 phút Tạm nghỉ'
+    );
+  }
+
+  booking.isAway = false;
+  booking.awayExpiresAt = null;
+  await booking.save();
+
+  await Seat.updateOne(
+    { _id: booking.seatId, currentBookingId: booking._id },
+    {
+      $set: {
+        status: 'occupied',
+        awayStartedAt: null,
+        awayExpiresAt: null,
+      },
+    }
+  );
+  emitSeatsUpdated({ reason: 'away_resume', seatCode: booking.seatCode });
+
+  res.json({
+    data: {
+      booking: serializeBooking(booking, now),
+      message: `Chào mừng bạn quay lại ghế ${booking.seatCode}! Trạng thái đã trở lại đang học.`,
+      serverTime: now.toISOString(),
+    },
+  });
+});
+
+// ========== GIA HẠN THỜI GIAN NGỒI (+1 TIẾNG) ==========
+export const extendBooking = asyncHandler(async (req, res) => {
+  const now = new Date();
+  await expireOverdueBookings(now);
+
+  const booking = await Booking.findOne({
+    _id: req.params.id,
+    userId: req.user.id,
+    status: 'active',
+  });
+
+  if (!booking) {
+    throw new HttpError(404, 'ACTIVE_BOOKING_NOT_FOUND', 'Không tìm thấy phiên ngồi đang hoạt động');
+  }
+
+  const addHours = Math.min(2, Math.max(1, Number(req.body?.hours) || 1));
+  const baseEnd = booking.plannedEndAt && new Date(booking.plannedEndAt).getTime() > now.getTime()
+    ? new Date(booking.plannedEndAt)
+    : now;
+  const newEnd = new Date(baseEnd.getTime() + addHours * 60 * 60 * 1000);
+
+  // Kiểm tra xem khung giờ kế tiếp trên ghế này có lịch đặt trước không
+  const conflictRes = await Reservation.findOne({
+    seatCode: booking.seatCode,
+    status: 'confirmed',
+    userId: { $ne: booking.userId },
+    startAt: { $lt: newEnd },
+    endAt: { $gt: baseEnd },
+  }).lean();
+
+  if (conflictRes) {
+    throw new HttpError(
+      409,
+      'RESERVATION_CONFLICT',
+      `Không thể gia hạn thêm ${addHours} tiếng vì ghế ${booking.seatCode} đã có lịch đặt trước từ ${conflictRes.startTime}–${conflictRes.endTime}.`
+    );
+  }
+
+  booking.plannedEndAt = newEnd;
+  booking.extendedCount = (booking.extendedCount || 0) + 1;
+  booking.isOverstay = false;
+  await booking.save();
+
+  await Seat.updateOne(
+    { _id: booking.seatId, currentBookingId: booking._id },
+    { $set: { plannedEndAt: newEnd } }
+  );
+  emitSeatsUpdated({ reason: 'extended', seatCode: booking.seatCode });
+
+  res.json({
+    data: {
+      booking: serializeBooking(booking, now),
+      message: `Đã gia hạn ghế ${booking.seatCode} thêm ${addHours} tiếng (dự kiến kết thúc lúc ${formatVietnamDateTime(newEnd)}).`,
+      serverTime: now.toISOString(),
+    },
+  });
+});
+
+// ========== CHẾ ĐỘ NGỒI GHÉP / TÌM BẠN HỌC CÙNG (STUDY BUDDY - PC_12) ==========
+export const toggleStudyBuddy = asyncHandler(async (req, res) => {
+  const now = new Date();
+  await expireOverdueBookings(now);
+
+  const booking = await Booking.findOne({
+    _id: req.params.id,
+    userId: req.user.id,
+    status: 'active',
+  });
+
+  if (!booking) {
+    throw new HttpError(404, 'ACTIVE_BOOKING_NOT_FOUND', 'Không tìm thấy phiên ngồi đang hoạt động');
+  }
+  if (booking.seatZone !== 'PC_12') {
+    throw new HttpError(
+      400,
+      'ONLY_PC12_SUPPORTED',
+      'Chế độ Ngồi ghép (Study Buddy) chỉ áp dụng cho Khu bàn đôi (PC01 – PC12).'
+    );
+  }
+
+  const enabled = Boolean(req.body?.enabled);
+  const course = String(req.body?.course || '').trim().slice(0, 80);
+
+  booking.studyBuddyEnabled = enabled;
+  booking.studyBuddyCourse = enabled ? course || 'Học tự do / Chia sẻ bàn đôi' : '';
+  await booking.save();
+
+  await Seat.updateOne(
+    { _id: booking.seatId, currentBookingId: booking._id },
+    {
+      $set: {
+        studyBuddyEnabled: booking.studyBuddyEnabled,
+        studyBuddyCourse: booking.studyBuddyCourse,
+        studyBuddyUserName: booking.studyBuddyEnabled ? booking.userFullName : '',
+      },
+    }
+  );
+  emitSeatsUpdated({ reason: 'study_buddy', seatCode: booking.seatCode });
+
+  res.json({
+    data: {
+      booking: serializeBooking(booking, now),
+      message: enabled
+        ? `Đã bật chế độ Ngồi ghép trên ghế ${booking.seatCode} (${booking.studyBuddyCourse}).`
+        : `Đã tắt chế độ Ngồi ghép trên ghế ${booking.seatCode}.`,
       serverTime: now.toISOString(),
     },
   });
