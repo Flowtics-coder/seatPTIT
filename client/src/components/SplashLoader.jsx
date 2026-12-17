@@ -1,14 +1,14 @@
 // client/src/components/SplashLoader.jsx
 import { useEffect, useState } from 'react';
 
-const LOAD_DURATION_MS = 2250; // ~2.25s tiến trình 0 -> 100%
-const FADE_OUT_MS = 450; // ~0.45s hiệu ứng mở màn mượt (tổng ~2.7s)
+const LOAD_DURATION_MS = 2150; // ~2.15s tiến trình 0 -> 100%
+const FADE_OUT_MS = 380; // ~0.38s fade-out mượt (tổng ~2.5s)
 
 function getStatusText(progress) {
-  if (progress < 34) return 'Đang khởi tạo không gian Thư viện PTIT 3D...';
-  if (progress < 72) return 'Đang đồng bộ 148 chỗ ngồi & dữ liệu realtime...';
-  if (progress < 100) return 'Đang hoàn thiện ánh sáng & sơ đồ 2D/3D...';
-  return 'Sẵn sàng trải nghiệm SeatPTIT!';
+  if (progress < 35) return 'Đang khởi tạo không gian Thư viện PTIT...';
+  if (progress < 75) return 'Đang đồng bộ 148 chỗ ngồi realtime...';
+  if (progress < 100) return 'Đang hoàn thiện sơ đồ 2D & 3D...';
+  return 'Sẵn sàng!';
 }
 
 export default function SplashLoader() {
@@ -22,17 +22,15 @@ export default function SplashLoader() {
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-    const duration = prefersReduced ? 650 : LOAD_DURATION_MS;
+    const duration = prefersReduced ? 600 : LOAD_DURATION_MS;
     const startTime = performance.now();
     let rafId = 0;
     let unmountTimer = 0;
 
     const tick = (now) => {
       const t = Math.min(1, (now - startTime) / duration);
-      // Easing mượt: tăng tốc đầu, êm dần cuối
       const eased = 1 - Math.pow(1 - t, 3);
-      const pct = Math.min(100, Math.round(eased * 100));
-      setProgress(pct);
+      setProgress(Math.min(100, Math.round(eased * 100)));
 
       if (t < 1) {
         rafId = requestAnimationFrame(tick);
@@ -59,141 +57,78 @@ export default function SplashLoader() {
       role="status"
       aria-live="polite"
       aria-label="Đang tải SeatPTIT"
-      className={`fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden bg-[#07080F] text-white select-none transition-all duration-[450ms] ease-out ${
-        exiting ? 'opacity-0 scale-[1.04] pointer-events-none' : 'opacity-100 scale-100'
+      className={`fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden bg-[#F7F7F8] dark:bg-[#09090B] text-zinc-900 dark:text-zinc-100 select-none transition-all duration-[380ms] ease-out ${
+        exiting ? 'opacity-0 scale-[1.02] pointer-events-none' : 'opacity-100 scale-100'
       }`}
     >
-      {/* Nền lưới kiến trúc 3D mờ tinh tế */}
+      {/* Quầng sáng đỏ PTIT rất dịu ở trung tâm */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 opacity-[0.09]"
+        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[420px] h-[420px] rounded-full opacity-90 dark:opacity-60 pointer-events-none"
         style={{
-          backgroundImage:
-            'linear-gradient(to right, rgba(255,255,255,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.6) 1px, transparent 1px)',
-          backgroundSize: '48px 48px',
-          maskImage: 'radial-gradient(circle at center, black 25%, transparent 80%)',
-          WebkitMaskImage: 'radial-gradient(circle at center, black 25%, transparent 80%)',
+          background:
+            'radial-gradient(circle, rgba(200,16,46,0.11) 0%, rgba(200,16,46,0.03) 45%, transparent 72%)',
         }}
       />
 
-      {/* 3 quầng sáng Aurora sặc sỡ (GPU translate3d, siêu nhẹ) */}
-      <div
-        aria-hidden="true"
-        className="splash-aurora-a absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full opacity-55"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(244,63,94,0.68) 0%, rgba(249,115,22,0.28) 42%, transparent 72%)',
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className="splash-aurora-b absolute -bottom-28 -right-24 w-[460px] h-[460px] rounded-full opacity-55"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(6,182,212,0.62) 0%, rgba(99,102,241,0.34) 44%, transparent 72%)',
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className="splash-aurora-a absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[540px] h-[540px] rounded-full opacity-35"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(168,85,247,0.45) 0%, rgba(236,72,153,0.18) 45%, transparent 70%)',
-        }}
-      />
-
-      {/* Trung tâm: Vòng hào quang lăng kính + Logo + Tiêu đề + Thanh tiến trình */}
-      <div className="splash-pop-in relative z-10 flex flex-col items-center text-center px-6 w-full max-w-md">
-        {/* Cụm vòng hào quang 2 lớp + Logo SeatPTIT */}
-        <div className="relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center mb-7">
-          {/* Ánh hào quang tỏa nhẹ phía sau */}
+      {/* Trung tâm tối giản theo đúng tông màu web SeatPTIT */}
+      <div className="splash-pop-in relative z-10 flex flex-col items-center text-center px-6 w-full max-w-sm">
+        {/* Vòng xoay đơn sắc đỏ PTIT + Logo */}
+        <div className="relative w-28 h-28 flex items-center justify-center mb-6">
+          {/* Vòng nhịp thở nhẹ phía ngoài */}
           <div
             aria-hidden="true"
-            className="splash-spin absolute -inset-3 rounded-full opacity-55 blur-xl"
-            style={{
-              background:
-                'conic-gradient(from 0deg, #f43f5e, #f59e0b, #10b981, #06b6d4, #6366f1, #ec4899, #f43f5e)',
-            }}
+            className="splash-pulse-ring absolute -inset-2 rounded-full border border-ptit/30 dark:border-ptit/40"
           />
 
-          {/* Vòng ngoài xoay lăng kính đa sắc */}
+          {/* Vòng tròn mảnh xoay mượt màu đỏ PTIT */}
           <div
             aria-hidden="true"
-            className="splash-spin absolute inset-0 rounded-full p-[3px]"
-            style={{
-              background:
-                'conic-gradient(from 0deg, #fb7185, #fbbf24, #34d399, #22d3ee, #818cf8, #f472b6, #fb7185)',
-            }}
-          >
-            <div className="w-full h-full rounded-full bg-[#090B16]" />
-          </div>
+            className="splash-spin absolute inset-0 rounded-full border-[3px] border-zinc-200 dark:border-zinc-800 border-t-ptit dark:border-t-ptit"
+          />
 
-          {/* Vòng quỹ đạo trong xoay ngược chiều */}
-          <div
-            aria-hidden="true"
-            className="splash-spin-reverse absolute inset-2.5 rounded-full border border-dashed border-white/25"
-          >
-            <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-cyan-300 shadow-[0_0_10px_#22d3ee]" />
-            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-rose-400 shadow-[0_0_10px_#fb7185]" />
-          </div>
-
-          {/* Logo SeatPTIT nổi bật ở giữa */}
-          <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gradient-to-br from-white/15 to-white/5 border border-white/20 backdrop-blur-md flex items-center justify-center shadow-2xl overflow-hidden">
+          {/* Logo SeatPTIT trên nền tròn sạch */}
+          <div className="relative w-20 h-20 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-sm flex items-center justify-center overflow-hidden">
             {!logoError ? (
               <img
                 src="/logo-seatptit.png"
                 alt="SeatPTIT"
                 onError={() => setLogoError(true)}
-                className="w-16 h-16 sm:w-20 sm:h-20 object-contain drop-shadow-[0_4px_14px_rgba(244,63,94,0.45)]"
+                className="w-16 h-16 object-contain"
               />
             ) : (
-              <span className="text-3xl font-black tracking-tight bg-gradient-to-br from-rose-400 via-amber-300 to-cyan-300 bg-clip-text text-transparent">
-                S
-              </span>
+              <span className="text-3xl font-extrabold text-ptit">S</span>
             )}
           </div>
         </div>
 
-        {/* Tên thương hiệu ánh sáng đa sắc */}
-        <h1 className="text-4xl sm:text-5xl font-black tracking-tight leading-none mb-2">
-          <span className="text-white">Seat</span>
-          <span
-            className="splash-text-shimmer bg-clip-text text-transparent"
-            style={{
-              backgroundImage:
-                'linear-gradient(90deg, #fb7185 0%, #fcd34d 25%, #34d399 50%, #22d3ee 75%, #fb7185 100%)',
-            }}
-          >
-            PTIT
-          </span>
+        {/* Tên thương hiệu đồng bộ hoàn toàn với Navbar */}
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-none mb-2">
+          <span className="text-zinc-900 dark:text-white">Seat</span>
+          <span className="text-ptit">PTIT</span>
         </h1>
 
-        <p className="text-[11px] sm:text-xs font-bold uppercase tracking-[0.26em] text-slate-300/85 mb-7">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-zinc-500 dark:text-zinc-400 mb-6">
           Thư viện PTIT 3D • 148 Chỗ ngồi
         </p>
 
-        {/* Thanh tiến trình sặc sỡ + % */}
-        <div className="w-full max-w-[300px] space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-semibold">
-            <span className="text-slate-300 truncate pr-2">{getStatusText(progress)}</span>
-            <span className="font-mono font-extrabold text-transparent bg-gradient-to-r from-amber-300 via-cyan-300 to-rose-300 bg-clip-text shrink-0">
-              {progress}%
+        {/* Thanh tiến trình đỏ PTIT gọn đẹp */}
+        <div className="w-full max-w-[270px] space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-zinc-500 dark:text-zinc-400 font-medium truncate pr-2">
+              {getStatusText(progress)}
             </span>
+            <span className="font-mono font-bold text-ptit shrink-0">{progress}%</span>
           </div>
 
-          <div className="relative h-2.5 w-full rounded-full bg-white/10 border border-white/10 overflow-hidden shadow-inner">
+          <div className="relative h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
             <div
-              className="relative h-full rounded-full overflow-hidden transition-[width] duration-75 ease-out"
-              style={{
-                width: `${progress}%`,
-                background:
-                  'linear-gradient(90deg, #f43f5e 0%, #f59e0b 28%, #10b981 55%, #06b6d4 78%, #8b5cf6 100%)',
-                boxShadow: '0 0 18px rgba(34, 211, 238, 0.45)',
-              }}
+              className="relative h-full rounded-full bg-gradient-to-r from-ptit-dark to-ptit overflow-hidden transition-[width] duration-75 ease-out"
+              style={{ width: `${progress}%` }}
             >
               <div
                 aria-hidden="true"
-                className="splash-bar-sheen absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                className="splash-bar-sheen absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent"
               />
             </div>
           </div>
