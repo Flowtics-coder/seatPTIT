@@ -1,6 +1,8 @@
 # SeatPTIT – Hệ thống Đặt Chỗ Tự Học 3D (Thư viện PTIT)
 
-Ứng dụng Web Full-Stack mô phỏng không gian Thư viện PTIT **2D & 3D trực quan với 148 chỗ ngồi**, đồng bộ trạng thái ghế **tức thì qua Socket.IO**, hỗ trợ giữ chỗ thanh toán VietQR 5 phút, hệ thống phạt 9 bậc chống xí chỗ ảo, Quầy trực Lễ tân (`/receptionist`) và Trang Quản trị (`/admin`).
+> **Trải nghiệm trực tiếp (Live Demo):** https://seatptit-web.onrender.com/
+
+Ứng dụng Web Full-Stack mô phỏng không gian Thư viện PTIT **2D & 3D trực quan với 148 chỗ ngồi** (đồng giá 5.000 đ/giờ), đồng bộ trạng thái **tức thì qua Socket.IO**, hỗ trợ giữ chỗ thanh toán VietQR 5 phút, chế độ tạm rời chỗ (Away Mode), đặt lịch trước & hàng chờ, tủ đồ 16 ngăn, gợi ý ghế thông minh (Smart Finder), báo cáo chiếm chỗ, hệ thống phạt 9 bậc chống xí chỗ ảo, Quầy trực Lễ tân (`/receptionist`) và Trang Quản trị (`/admin`).
 
 ---
 
@@ -24,9 +26,14 @@
 - **Đồng bộ trạng thái ghế tức thì (Socket.IO):** Mọi thay đổi (giữ chỗ 5 phút, xác nhận thanh toán, hủy giữ chỗ, tự động hết hạn 5 phút, sinh viên tự Checkout, Receptionist Checkout, Admin khóa bảo trì/đổi giá) phát sự kiện `seats:updated` giúp tất cả trình duyệt cập nhật màu ghế và số liệu ngay lập tức.
 - **Đặt giữ chỗ 5 phút & Thanh toán VietQR:** Giữ chỗ 5 phút (Vàng) → xác nhận thanh toán chuyển sang Đỏ và tính giờ tự động; sinh viên có thể tự bấm **Checkout ngay** trên web hoặc nhờ nhân viên tại quầy Receptionist hỗ trợ.
 - **Hệ thống phạt 9 bậc chống xí chỗ ảo:** Tích lũy 3 lần giữ chỗ không thanh toán sẽ tăng dần mức khóa đặt chỗ (`5p → 30p → 1h → 12h → 1 ngày → 1 tuần → 1 tháng → 6 tháng → 1 năm`), tự động reset sau 24 giờ theo giờ Việt Nam (`UTC+7`).
-- **Quầy trực Receptionist (`/receptionist`):** Theo dõi các phiên đang ngồi/chờ thanh toán, Checkout nhanh theo Mã ghế / MSV / Mã Checkout (`CK-...`), tra cứu lịch sử và gỡ cấm tài khoản.
+- **Tính năng thư viện nâng cao:**
+  - **Gợi ý ghế thông minh (Smart Finder):** Gợi ý chỗ trống / cặp ghế phù hợp theo nhu cầu và thời lượng ngồi.
+  - **Đặt lịch trước & Hàng chờ (Advance Booking & Waitlist):** Đặt lịch theo khung giờ và đăng ký hàng chờ theo khu vực.
+  - **Chế độ tạm rời chỗ (Away Mode), Study Buddy & Tủ đồ 16 ngăn (`L01`–`L16`):** Hỗ trợ tạm rời chỗ có giới hạn thời gian, tìm bạn học cùng khu và cấp/trả tủ đồ kèm mã PIN đồng bộ realtime.
+  - **Báo cáo chiếm chỗ & Ngăn trượt lịch sử:** Gửi báo cáo kèm ảnh bằng chứng tới quầy trực; xem & lọc lịch sử phiên ngồi qua ngăn trượt (History Drawer).
+- **Quầy trực Receptionist (`/receptionist`):** Theo dõi các phiên đang ngồi/chờ thanh toán, Checkout nhanh theo Mã ghế / MSV / Mã Checkout (`CK-...`), xử lý báo cáo chiếm chỗ, quản lý tủ đồ, tra cứu lịch sử và gỡ cấm tài khoản.
 - **Trang Quản trị Admin (`/admin`):** Dành riêng cho tài khoản `role === 'admin'` với 3 tab:
-  1. **Thống kê & Khung giờ:** KPI doanh thu, lượt đặt chỗ, tỷ lệ lấp đầy theo 4 khu và biểu đồ cột lượt đặt theo 24 khung giờ.
+  1. **Thống kê & Khung giờ:** KPI doanh thu, lượt đặt chỗ, tỷ lệ lấp đầy theo 4 khu, biểu đồ cột 24 khung giờ, phân tích hành vi (No-show / Overstay) và cấu hình vận hành thư viện.
   2. **Quản lý Ghế & Giá:** Lọc/tìm 148 ghế, bật/tắt khóa bảo trì ghế realtime và chỉnh đơn giá theo từng ghế hoặc cả khu vực.
   3. **Phân quyền Tài khoản:** Quản lý người dùng và chuyển đổi nhanh vai trò (`student` / `receptionist` / `admin`).
 
